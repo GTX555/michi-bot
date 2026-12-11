@@ -1,0 +1,22 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+dist-ssr/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/WixTools/
+*.pdb
+
+# Local databases & secrets
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,371 @@
+use std::path::PathBuf;
+
+use chrono::Utc;
+use tauri::{AppHandle, Emitter, State};
+
+use crate::agent;
+use crate::db;
+use crate::llm;
+use crate::models::{
+    AppSettings, ApprovalDecision, BootstrapState, Bot, BotMemory, BotTemplate, ChatMessage,
+    ConnectionTestResult, CreateBotInput, PendingApproval, ProviderConfig, Routine, RoutineRun,
+    SaveRoutineInput, SidebarSection, ToolExecutionRecord, UpdateBotInput, WorkspaceFileEntry,
+};
+use crate::scheduler;
+use crate::state::AppState;
+use crate::tools;
+
+#[tauri::command]
+pub fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    let settings = db::get_settings(&conn, &state.app_data_dir)?;
+    let providers = db::list_providers(&conn)?;
+    let sections = db::list_sections(&conn)?;
+    let bots = db::list_bots(&conn)?;
+    let pending_approvals: Vec<PendingApproval> = state
+        .pending_approvals
+        .lock()
+        .map(|m| m.values().map(|e| e.info.clone()).collect())
+        .unwrap_or_default();
+
+    Ok(BootstrapState {
+        settings,
+        providers,
+        sections,
+        bots,
+        pending_approvals,
+    })
+}
+
+#[tauri::command]
+pub fn create_bot(
+    state: State<'_, AppState>,
+    input: CreateBotInput,
+) -> Result<Bot, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::create_bot(&conn, &state.app_data_dir, input)
+}
+
+#[tauri::command]
+pub fn update_bot(state: State<'_, AppState>, input: UpdateBotInput) -> Result<Bot, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::update_bot(&conn, input)
+}
+
+#[tauri::command]
+pub fn delete_bot(state: State<'_, AppState>, bot_id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::delete_bot(&conn, &bot_id)
+}
+
+#[tauri::command]
+pub fn reorder_bots(state: State<'_, AppState>, ordered_ids: Vec<String>) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::reorder_bots(&conn, &ordered_ids)
+}
+
+#[tauri::command]
+pub fn create_section(state: State<'_, AppState>, name: String) -> Result<SidebarSection, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::create_section(&conn, &name)
+}
+
+#[tauri::command]
+pub fn update_section(state: State<'_, AppState>, section: SidebarSection) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::update_section(&conn, &section)
+}
+
+#[tauri::command]
+pub fn delete_section(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::delete_section(&conn, &id)
+}
+
+#[tauri::command]
+pub fn export_bot_template(state: State<'_, AppState>, bot_id: String) -> Result<BotTemplate, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::export_bot_template(&conn, &bot_id)
+}
+
+#[tauri::command]
+pub fn import_bot_template(
+    state: State<'_, AppState>,
+    template: BotTemplate,
+    section_id: String,
+) -> Result<Bot, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::import_bot_template(&conn, &state.app_data_dir, template, section_id)
+}
+
+#[tauri::command]
+pub fn get_messages(state: State<'_, AppState>, bot_id: String) -> Result<Vec<ChatMessage>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_messages(&conn, &bot_id, 200)
+}
+
+#[tauri::command]
+pub async fn send_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bot_id: String,
+    content: String,
+) -> Result<ChatMessage, String> {
+    if content.trim().is_empty() {
+        return Err("Message cannot be empty".into());
+    }
+    agent::run_bot_turn(app, &state, bot_id, content, None).await
+}
+
+#[tauri::command]
+pub fn stop_bot_run(state: State<'_, AppState>, bot_id: String) -> Result<(), String> {
+    if let Ok(runs) = state.active_runs.lock() {
+        if let Some(cancel_tx) = runs.get(&bot_id) {
+            let _ = cancel_tx.send(true);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_messages(state: State<'_, AppState>, bot_id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::clear_messages(&conn, &bot_id)
+}
+
+#[tauri::command]
+pub fn resolve_approval(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    approval_id: String,
+    decision: String,
+) -> Result<(), String> {
+    let parsed = match decision.as_str() {
+        "approve" => ApprovalDecision::Approve,
+        "approve_session" => ApprovalDecision::ApproveSession,
+        _ => ApprovalDecision::Reject,
+    };
+
+    let entry = {
+        let mut map = state
+            .pending_approvals
+            .lock()
+            .map_err(|_| "Approval lock error".to_string())?;
+        map.remove(&approval_id)
+    };
+
+    if let Some(entry) = entry {
+        let bot_id = entry.info.bot_id.clone();
+        let _ = entry.responder.send(parsed);
+        let _ = app.emit(
+            "chat:approval_resolved",
+            serde_json::json!({ "id": approval_id, "botId": bot_id, "decision": decision }),
+        );
+        Ok(())
+    } else {
+        Err("Approval request no longer pending".into())
+    }
+}
+
+#[tauri::command]
+pub fn get_pending_approvals(state: State<'_, AppState>) -> Result<Vec<PendingApproval>, String> {
+    let map = state
+        .pending_approvals
+        .lock()
+        .map_err(|_| "Approval lock error".to_string())?;
+    Ok(map.values().map(|e| e.info.clone()).collect())
+}
+
+#[tauri::command]
+pub fn list_workspace_files(
+    state: State<'_, AppState>,
+    bot_id: String,
+    relative_path: Option<String>,
+) -> Result<Vec<WorkspaceFileEntry>, String> {
+    let ws = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        let bot = db::get_bot(&conn, &bot_id)?.ok_or_else(|| "Bot not found".to_string())?;
+        PathBuf::from(bot.workspace_dir)
+    };
+    tools::list_workspace_dir(&ws, relative_path.as_deref().unwrap_or("."))
+}
+
+#[tauri::command]
+pub fn read_workspace_file(
+    state: State<'_, AppState>,
+    bot_id: String,
+    relative_path: String,
+) -> Result<String, String> {
+    let ws = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        let bot = db::get_bot(&conn, &bot_id)?.ok_or_else(|| "Bot not found".to_string())?;
+        PathBuf::from(bot.workspace_dir)
+    };
+    tools::read_workspace_file_plain(&ws, &relative_path)
+}
+
+#[tauri::command]
+pub fn open_workspace_in_explorer(state: State<'_, AppState>, bot_id: String) -> Result<(), String> {
+    let ws = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        let bot = db::get_bot(&conn, &bot_id)?.ok_or_else(|| "Bot not found".to_string())?;
+        PathBuf::from(bot.workspace_dir)
+    };
+    std::fs::create_dir_all(&ws).map_err(|e| format!("Failed creating workspace: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&ws)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_tool_executions(
+    state: State<'_, AppState>,
+    bot_id: String,
+) -> Result<Vec<ToolExecutionRecord>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_tool_executions(&conn, &bot_id, 100)
+}
+
+#[tauri::command]
+pub fn get_memories(state: State<'_, AppState>, bot_id: String) -> Result<Vec<BotMemory>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_memories(&conn, &bot_id)
+}
+
+#[tauri::command]
+pub fn upsert_memory(
+    state: State<'_, AppState>,
+    bot_id: String,
+    key: String,
+    content: String,
+) -> Result<BotMemory, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::upsert_memory(&conn, &bot_id, &key, &content)
+}
+
+#[tauri::command]
+pub fn delete_memory(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::delete_memory_by_id(&conn, &id)
+}
+
+#[tauri::command]
+pub fn save_provider(
+    state: State<'_, AppState>,
+    provider: ProviderConfig,
+) -> Result<ProviderConfig, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::save_provider(&conn, &provider)
+}
+
+#[tauri::command]
+pub fn delete_provider(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::delete_provider(&conn, &id)
+}
+
+#[tauri::command]
+pub async fn test_provider_connection(
+    state: State<'_, AppState>,
+    provider: ProviderConfig,
+) -> Result<ConnectionTestResult, String> {
+    Ok(llm::test_connection(&state.http, &provider).await)
+}
+
+#[tauri::command]
+pub async fn fetch_provider_models(
+    state: State<'_, AppState>,
+    provider: ProviderConfig,
+) -> Result<Vec<String>, String> {
+    let models = llm::fetch_models(&state.http, &provider).await?;
+    if !provider.id.trim().is_empty() && !models.is_empty() {
+        let mut updated = provider;
+        updated.models = models.clone();
+        if updated.default_model.trim().is_empty() {
+            updated.default_model = models[0].clone();
+        }
+        if let Ok(conn) = state.db.lock() {
+            let _ = db::save_provider(&conn, &updated);
+        }
+    }
+    Ok(models)
+}
+
+#[tauri::command]
+pub fn get_routines(state: State<'_, AppState>) -> Result<Vec<Routine>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_routines(&conn)
+}
+
+#[tauri::command]
+pub fn save_routine(
+    state: State<'_, AppState>,
+    input: SaveRoutineInput,
+) -> Result<Routine, String> {
+    let next_run = if input.enabled {
+        scheduler::compute_next_run(&input.schedule_type, &input.schedule_value, Utc::now())?
+    } else {
+        // Still validate schedule syntax even when disabled
+        let _ = scheduler::compute_next_run(&input.schedule_type, &input.schedule_value, Utc::now())?;
+        None
+    };
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::save_routine(&conn, input, next_run)
+}
+
+#[tauri::command]
+pub fn delete_routine(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::delete_routine(&conn, &id)
+}
+
+#[tauri::command]
+pub fn toggle_routine(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<Routine, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    let existing = db::get_routine(&conn, &id)?.ok_or_else(|| "Routine not found".to_string())?;
+    let next_run = if enabled {
+        scheduler::compute_next_run(&existing.schedule_type, &existing.schedule_value, Utc::now())?
+    } else {
+        None
+    };
+    db::toggle_routine(&conn, &id, enabled, next_run.as_deref())
+}
+
+#[tauri::command]
+pub async fn run_routine_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let routine = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        db::get_routine(&conn, &id)?.ok_or_else(|| "Routine not found".to_string())?
+    };
+    scheduler::execute_routine_now(app, routine).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_routine_runs(
+    state: State<'_, AppState>,
+    routine_id: Option<String>,
+) -> Result<Vec<RoutineRun>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_routine_runs(&conn, routine_id.as_deref(), 50)
+}
+
+#[tauri::command]
+pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<AppSettings, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::save_settings(&conn, &settings)?;
+    Ok(settings)
+}

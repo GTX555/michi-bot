@@ -1,0 +1,383 @@
+import React, { useState } from "react";
+import {
+  Check,
+  Eye,
+  EyeOff,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Zap,
+  Star,
+} from "lucide-react";
+import type {
+  AppSettings,
+  ConnectionTestResult,
+  ProviderConfig,
+} from "../types";
+import { api } from "../lib/api";
+
+interface ProvidersViewProps {
+  providers: ProviderConfig[];
+  settings: AppSettings;
+  onProvidersChanged: (providers: ProviderConfig[]) => void;
+  onSettingsChanged: (settings: AppSettings) => void;
+}
+
+export const ProvidersView: React.FC<ProvidersViewProps> = ({
+  providers,
+  settings,
+  onProvidersChanged,
+  onSettingsChanged,
+}) => {
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [fetchingId, setFetchingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<
+    Record<string, ConnectionTestResult>
+  >({});
+  const [drafts, setDrafts] = useState<Record<string, ProviderConfig>>(() =>
+    Object.fromEntries(providers.map((p) => [p.id, p]))
+  );
+
+  const getDraft = (p: ProviderConfig): ProviderConfig => drafts[p.id] || p;
+
+  const updateDraft = (id: string, patch: Partial<ProviderConfig>, base: ProviderConfig) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] || base), ...patch },
+    }));
+  };
+
+  const handleSave = async (p: ProviderConfig) => {
+    const saved = await api.saveProvider(p);
+    setDrafts((prev) => ({ ...prev, [saved.id]: saved }));
+    const next = providers.some((x) => x.id === saved.id)
+      ? providers.map((x) => (x.id === saved.id ? saved : x))
+      : [...providers, saved];
+    onProvidersChanged(next);
+  };
+
+  const handleTest = async (p: ProviderConfig) => {
+    const draft = getDraft(p);
+    setTestingId(p.id);
+    try {
+      await handleSave(draft);
+      const res = await api.testProviderConnection(draft);
+      setTestResults((prev) => ({ ...prev, [p.id]: res }));
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const handleFetchModels = async (p: ProviderConfig) => {
+    const draft = getDraft(p);
+    setFetchingId(p.id);
+    try {
+      await handleSave(draft);
+      const models = await api.fetchProviderModels(draft);
+      const updated: ProviderConfig = {
+        ...draft,
+        models,
+        defaultModel: draft.defaultModel || models[0] || "",
+      };
+      setDrafts((prev) => ({ ...prev, [p.id]: updated }));
+      onProvidersChanged(
+        providers.map((x) => (x.id === p.id ? updated : x))
+      );
+      setTestResults((prev) => ({
+        ...prev,
+        [p.id]: {
+          ok: true,
+          message: `Fetched ${models.length} models`,
+          latencyMs: 0,
+          modelCount: models.length,
+        },
+      }));
+    } catch (err) {
+      setTestResults((prev) => ({
+        ...prev,
+        [p.id]: {
+          ok: false,
+          message: String(err),
+          latencyMs: 0,
+          modelCount: 0,
+        },
+      }));
+    } finally {
+      setFetchingId(null);
+    }
+  };
+
+  const handleSetDefault = async (p: ProviderConfig) => {
+    const draft = getDraft(p);
+    await handleSave(draft);
+    const updated = await api.saveSettings({
+      ...settings,
+      defaultProviderId: draft.id,
+      defaultModel: draft.defaultModel || draft.models[0] || null,
+    });
+    onSettingsChanged(updated);
+  };
+
+  const handleAddCustom = async () => {
+    const created = await api.saveProvider({
+      id: "",
+      name: "Custom OpenAI Endpoint",
+      kind: "custom",
+      baseUrl: "https://api.deepseek.com/v1",
+      apiKey: "",
+      defaultModel: "deepseek-chat",
+      models: ["deepseek-chat", "deepseek-reasoner"],
+      enabled: true,
+      createdAt: "",
+    });
+    setDrafts((prev) => ({ ...prev, [created.id]: created }));
+    onProvidersChanged([...providers, created]);
+  };
+
+  const handleDelete = async (id: string) => {
+    await api.deleteProvider(id);
+    onProvidersChanged(providers.filter((p) => p.id !== id));
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
+      <div className="mx-auto max-w-4xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
+              API Providers & Local Models
+            </h1>
+            <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+              Keys are stored locally in SQLite on your Windows machine. Connect OpenAI, Anthropic, Gemini, xAI, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible API.
+            </p>
+          </div>
+          <button
+            onClick={handleAddCustom}
+            className="flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <Plus className="h-3.5 w-3.5 text-cyan-400" />
+            <span>Add Custom Endpoint</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {providers.map((p) => {
+            const draft = getDraft(p);
+            const isDefault = settings.defaultProviderId === p.id;
+            const testRes = testResults[p.id];
+            const isLocal = p.kind === "ollama" || p.kind === "lmstudio";
+
+            return (
+              <div
+                key={p.id}
+                className="flex flex-col justify-between space-y-3 rounded-2xl border p-4 text-xs"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: isDefault
+                    ? "rgba(34, 211, 238, 0.45)"
+                    : "var(--border-subtle)",
+                }}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="text"
+                        value={draft.name}
+                        onChange={(e) =>
+                          updateDraft(p.id, { name: e.target.value }, p)
+                        }
+                        className="w-40 bg-transparent text-sm font-semibold outline-none"
+                        style={{ color: "var(--text-primary)" }}
+                      />
+                      <span
+                        className="rounded-md px-1.5 py-0.5 font-mono text-[10px] uppercase"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        {draft.kind}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleSetDefault(p)}
+                        title="Set as global default provider"
+                        className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] ${
+                          isDefault
+                            ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
+                            : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        <Star className="h-3 w-3" />
+                        <span>{isDefault ? "Default" : "Set Default"}</span>
+                      </button>
+
+                      {p.kind === "custom" && (
+                        <button
+                          onClick={() => handleDelete(p.id)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-400 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      Base URL
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.baseUrl}
+                      onChange={(e) =>
+                        updateDraft(p.id, { baseUrl: e.target.value }, p)
+                      }
+                      className="w-full rounded-xl border px-2.5 py-1.5 font-mono text-[11px] outline-none"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      API Key {isLocal && "(optional for local server)"}
+                    </label>
+                    <div
+                      className="flex items-center rounded-xl border px-2.5"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <input
+                        type={revealed[p.id] ? "text" : "password"}
+                        value={draft.apiKey}
+                        onChange={(e) =>
+                          updateDraft(p.id, { apiKey: e.target.value }, p)
+                        }
+                        placeholder={isLocal ? "Not required" : "Paste API key..."}
+                        className="w-full bg-transparent py-1.5 font-mono text-[11px] outline-none"
+                        style={{ color: "var(--text-primary)" }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealed((prev) => ({
+                            ...prev,
+                            [p.id]: !prev[p.id],
+                          }))
+                        }
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {revealed[p.id] ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      Default Model
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        list={`models-${p.id}`}
+                        value={draft.defaultModel}
+                        onChange={(e) =>
+                          updateDraft(p.id, { defaultModel: e.target.value }, p)
+                        }
+                        className="w-full rounded-xl border px-2.5 py-1.5 font-mono text-[11px] outline-none"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                      <datalist id={`models-${p.id}`}>
+                        {draft.models.map((m) => (
+                          <option key={m} value={m} />
+                        ))}
+                      </datalist>
+                      <button
+                        type="button"
+                        onClick={() => handleFetchModels(p)}
+                        disabled={fetchingId === p.id}
+                        title="Fetch models from API"
+                        className="flex shrink-0 items-center gap-1 rounded-xl border px-2.5 hover:bg-[var(--bg-hover)]"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${
+                            fetchingId === p.id ? "animate-spin" : ""
+                          }`}
+                        />
+                        <span>Fetch</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {testRes && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-[11px] ${
+                        testRes.ok
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                          : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                      }`}
+                    >
+                      {testRes.message}
+                      {testRes.ok && testRes.latencyMs > 0 && ` · ${testRes.latencyMs}ms`}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSave(draft)}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-cyan-400 py-1.5 font-semibold text-black hover:opacity-90"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Save</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTest(p)}
+                    disabled={testingId === p.id}
+                    className="flex items-center gap-1 rounded-xl border px-3 py-1.5 font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <Zap className="h-3.5 w-3.5 text-amber-400" />
+                    <span>{testingId === p.id ? "Testing..." : "Test"}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,625 @@
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use chrono::{DateTime, Local};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter};
+
+use crate::db;
+use crate::llm::LlmToolSpec;
+use crate::models::WorkspaceFileEntry;
+use crate::state::AppState;
+
+const MAX_READ_BYTES: usize = 64 * 1024;
+const MAX_CMD_BYTES: usize = 32 * 1024;
+const MAX_WEB_BYTES: usize = 24 * 1024;
+
+pub fn requires_approval(policy: &str, tool_name: &str, is_session_approved: bool) -> bool {
+    if is_session_approved {
+        return false;
+    }
+    match policy {
+        "autonomous" => false,
+        "always" => true,
+        _ => matches!(tool_name, "run_command" | "write_file" | "delete_file"),
+    }
+}
+
+pub fn summarize_tool_call(tool_name: &str, args: &Value) -> String {
+    match tool_name {
+        "run_command" => {
+            let cmd = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            format!("Run PowerShell: {}", truncate_chars(cmd, 90))
+        }
+        "write_file" => {
+            let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("file");
+            format!("Write file `{p}`")
+        }
+        "delete_file" => {
+            let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("file");
+            format!("Delete file `{p}`")
+        }
+        "read_file" => {
+            let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("file");
+            format!("Read `{p}`")
+        }
+        "list_files" => {
+            let p = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            format!("List files in `{p}`")
+        }
+        "web_fetch" => {
+            let u = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            format!("Fetch {}", truncate_chars(u, 80))
+        }
+        "save_memory" => {
+            let k = args.get("key").and_then(|v| v.as_str()).unwrap_or("memory");
+            format!("Save memory `{k}`")
+        }
+        "delete_memory" => {
+            let k = args.get("key").and_then(|v| v.as_str()).unwrap_or("memory");
+            format!("Delete memory `{k}`")
+        }
+        _ => format!("Run `{tool_name}`"),
+    }
+}
+
+pub fn get_tool_specs(enabled_tools: &[String]) -> Vec<LlmToolSpec> {
+    let all = vec![
+        LlmToolSpec {
+            name: "list_files".into(),
+            description: "List files and directories inside the bot's sandboxed workspace.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative directory path inside workspace (defaults to '.')."
+                    }
+                }
+            }),
+        },
+        LlmToolSpec {
+            name: "read_file".into(),
+            description: "Read a UTF-8 text file inside the bot's workspace with line numbers.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative file path inside workspace."
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "Optional 1-based start line."
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "description": "Optional 1-based end line (inclusive)."
+                    }
+                },
+                "required": ["path"]
+            }),
+        },
+        LlmToolSpec {
+            name: "write_file".into(),
+            description: "Create or overwrite a file inside the bot's workspace.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative file path inside workspace."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Full text content to write."
+                    }
+                },
+                "required": ["path", "content"]
+            }),
+        },
+        LlmToolSpec {
+            name: "delete_file".into(),
+            description: "Delete a file inside the bot's workspace.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative file path inside workspace."
+                    }
+                },
+                "required": ["path"]
+            }),
+        },
+        LlmToolSpec {
+            name: "run_command".into(),
+            description: "Execute a PowerShell command inside the bot's workspace directory.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "PowerShell command to execute."
+                    },
+                    "working_dir": {
+                        "type": "string",
+                        "description": "Optional relative subdirectory inside workspace."
+                    }
+                },
+                "required": ["command"]
+            }),
+        },
+        LlmToolSpec {
+            name: "web_fetch".into(),
+            description: "Fetch a public HTTP/HTTPS web page and extract readable text.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "Full http:// or https:// URL."
+                    }
+                },
+                "required": ["url"]
+            }),
+        },
+        LlmToolSpec {
+            name: "save_memory".into(),
+            description: "Persist a key-value fact or preference in this bot's long-term memory.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "Short identifier key, e.g. 'user_timezone' or 'project_goal'."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Fact or instruction to remember across sessions."
+                    }
+                },
+                "required": ["key", "content"]
+            }),
+        },
+        LlmToolSpec {
+            name: "delete_memory".into(),
+            description: "Remove a memory entry by key from this bot's long-term memory.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "Memory key to remove."
+                    }
+                },
+                "required": ["key"]
+            }),
+        },
+    ];
+
+    all.into_iter()
+        .filter(|spec| enabled_tools.iter().any(|t| t == &spec.name))
+        .collect()
+}
+
+pub fn resolve_workspace_path(workspace_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(workspace_root)
+        .map_err(|e| format!("Failed to access workspace directory: {e}"))?;
+
+    let trimmed = rel_path.trim().replace('\\', "/");
+    let rel = if trimmed.is_empty() || trimmed == "." {
+        PathBuf::new()
+    } else {
+        let p = Path::new(&trimmed);
+        if p.is_absolute() {
+            return Err("Access denied: absolute paths outside workspace are not allowed".into());
+        }
+        let mut clean = PathBuf::new();
+        for comp in p.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::Normal(seg) => clean.push(seg),
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err("Access denied: path cannot escape the bot workspace".into());
+                }
+            }
+        }
+        clean
+    };
+
+    let root_canon = fs::canonicalize(workspace_root)
+        .map_err(|e| format!("Failed to canonicalize workspace root: {e}"))?;
+    let target = root_canon.join(&rel);
+
+    // Verify existing ancestor stays inside workspace root (blocks symlink escapes)
+    let mut probe = target.as_path();
+    while !probe.exists() {
+        if let Some(parent) = probe.parent() {
+            probe = parent;
+        } else {
+            break;
+        }
+    }
+    if probe.exists() {
+        let probe_canon =
+            fs::canonicalize(probe).map_err(|e| format!("Failed to verify path: {e}"))?;
+        if !probe_canon.starts_with(&root_canon) {
+            return Err("Access denied: resolved path escapes bot workspace".into());
+        }
+    }
+
+    Ok(target)
+}
+
+pub fn list_workspace_dir(
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<Vec<WorkspaceFileEntry>, String> {
+    let dir = resolve_workspace_path(workspace_root, rel_path)?;
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    if !dir.is_dir() {
+        return Err("Target path is not a directory".into());
+    }
+    let root_canon = fs::canonicalize(workspace_root).map_err(|e| e.to_string())?;
+    let mut entries = Vec::new();
+    for item in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+        let entry = item.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        let rel = path
+            .strip_prefix(&root_canon)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let modified_at = meta.modified().ok().map(|t| {
+            let dt: DateTime<Local> = t.into();
+            dt.format("%Y-%m-%d %H:%M").to_string()
+        });
+        entries.push(WorkspaceFileEntry {
+            name: entry.file_name().to_string_lossy().to_string(),
+            relative_path: rel,
+            is_dir: meta.is_dir(),
+            size: if meta.is_dir() { 0 } else { meta.len() },
+            modified_at,
+        });
+    }
+    entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    });
+    Ok(entries)
+}
+
+pub fn read_workspace_file_plain(workspace_root: &Path, rel_path: &str) -> Result<String, String> {
+    let target = resolve_workspace_path(workspace_root, rel_path)?;
+    if !target.exists() || !target.is_file() {
+        return Err(format!("File not found: {rel_path}"));
+    }
+    let bytes = fs::read(&target).map_err(|e| format!("Failed to read file: {e}"))?;
+    let truncated = bytes.len() > MAX_READ_BYTES;
+    let slice = if truncated {
+        &bytes[..MAX_READ_BYTES]
+    } else {
+        &bytes[..]
+    };
+    let mut text = String::from_utf8_lossy(slice).to_string();
+    if truncated {
+        text.push_str("\n\n[Truncated at 64 KB]");
+    }
+    Ok(text)
+}
+
+pub async fn execute_tool(
+    app: &AppHandle,
+    state: &AppState,
+    bot_id: &str,
+    workspace_dir: &str,
+    tool_name: &str,
+    args: &Value,
+) -> Result<String, String> {
+    let ws_root = PathBuf::from(workspace_dir);
+
+    match tool_name {
+        "list_files" => {
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let entries = list_workspace_dir(&ws_root, rel)?;
+            if entries.is_empty() {
+                return Ok("(Workspace directory is empty)".into());
+            }
+            let lines: Vec<String> = entries
+                .into_iter()
+                .map(|e| {
+                    if e.is_dir {
+                        format!("[DIR]  {}/", e.relative_path)
+                    } else {
+                        format!("[FILE] {} ({} bytes)", e.relative_path, e.size)
+                    }
+                })
+                .collect();
+            Ok(lines.join("\n"))
+        }
+        "read_file" => {
+            let rel = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'path' argument".to_string())?;
+            let text = read_workspace_file_plain(&ws_root, rel)?;
+            let start = args
+                .get("start_line")
+                .and_then(|v| v.as_u64())
+                .map(|n| n.max(1) as usize);
+            let end = args.get("end_line").and_then(|v| v.as_u64()).map(|n| n as usize);
+
+            let lines: Vec<&str> = text.lines().collect();
+            let s_idx = start.unwrap_or(1).saturating_sub(1).min(lines.len());
+            let e_idx = end.unwrap_or(lines.len()).min(lines.len());
+            let mut out = String::new();
+            for (idx, line) in lines[s_idx..e_idx].iter().enumerate() {
+                out.push_str(&format!("{:>4} | {}\n", s_idx + idx + 1, line));
+            }
+            if out.is_empty() {
+                out = "(Empty file or line range)".into();
+            }
+            Ok(out)
+        }
+        "write_file" => {
+            let rel = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'path' argument".to_string())?;
+            let content = args
+                .get("content")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'content' argument".to_string())?;
+            let target = resolve_workspace_path(&ws_root, rel)?;
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("Failed to create folder: {e}"))?;
+            }
+            fs::write(&target, content).map_err(|e| format!("Failed to write file: {e}"))?;
+            let _ = app.emit("bot:files_updated", json!({ "botId": bot_id }));
+            Ok(format!("Wrote {} bytes to {}", content.len(), rel))
+        }
+        "delete_file" => {
+            let rel = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'path' argument".to_string())?;
+            let target = resolve_workspace_path(&ws_root, rel)?;
+            if !target.exists() {
+                return Err(format!("File not found: {rel}"));
+            }
+            if target.is_dir() {
+                fs::remove_dir_all(&target).map_err(|e| format!("Failed to remove dir: {e}"))?;
+            } else {
+                fs::remove_file(&target).map_err(|e| format!("Failed to delete file: {e}"))?;
+            }
+            let _ = app.emit("bot:files_updated", json!({ "botId": bot_id }));
+            Ok(format!("Deleted {rel}"))
+        }
+        "run_command" => {
+            let cmd = args
+                .get("command")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'command' argument".to_string())?;
+            let sub = args.get("working_dir").and_then(|v| v.as_str()).unwrap_or(".");
+            let cwd = resolve_workspace_path(&ws_root, sub)?;
+            if !cwd.is_dir() {
+                return Err("working_dir is not a directory".into());
+            }
+
+            let mut command = tokio::process::Command::new("powershell.exe");
+            command
+                .args(["-NoProfile", "-NonInteractive", "-Command", cmd])
+                .current_dir(&cwd);
+
+            #[cfg(target_os = "windows")]
+            {
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                command.creation_flags(CREATE_NO_WINDOW);
+            }
+
+            let output = tokio::time::timeout(Duration::from_secs(30), command.output())
+                .await
+                .map_err(|_| "Command timed out after 30 seconds".to_string())?
+                .map_err(|e| format!("Failed to spawn PowerShell: {e}"))?;
+
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let code = output.status.code().unwrap_or(-1);
+
+            let mut combined = format!("Exit code: {code}\n");
+            if !stdout.trim().is_empty() {
+                combined.push_str(&format!("--- stdout ---\n{stdout}\n"));
+            }
+            if !stderr.trim().is_empty() {
+                combined.push_str(&format!("--- stderr ---\n{stderr}\n"));
+            }
+            if combined.len() > MAX_CMD_BYTES {
+                combined = format!(
+                    "{}\n\n[Output truncated at 32 KB]",
+                    truncate_chars(&combined, MAX_CMD_BYTES)
+                );
+            }
+            Ok(combined)
+        }
+        "web_fetch" => {
+            let url = args
+                .get("url")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'url' argument".to_string())?;
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("Only http:// and https:// URLs are supported".into());
+            }
+            let resp = state
+                .http
+                .get(url)
+                .timeout(Duration::from_secs(15))
+                .send()
+                .await
+                .map_err(|e| format!("Fetch failed: {e}"))?;
+            let status = resp.status();
+            let raw = resp
+                .text()
+                .await
+                .map_err(|e| format!("Failed reading response: {e}"))?;
+            if !status.is_success() {
+                return Err(format!("HTTP {status} fetching {url}"));
+            }
+            let cleaned = strip_html_to_text(&raw);
+            Ok(truncate_chars(&cleaned, MAX_WEB_BYTES))
+        }
+        "save_memory" => {
+            let key = args
+                .get("key")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'key' argument".to_string())?;
+            let content = args
+                .get("content")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'content' argument".to_string())?;
+            {
+                let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                db::upsert_memory(&conn, bot_id, key, content)?;
+            }
+            let _ = app.emit("bot:memories_updated", json!({ "botId": bot_id }));
+            Ok(format!("Saved memory `{key}`"))
+        }
+        "delete_memory" => {
+            let key = args
+                .get("key")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing 'key' argument".to_string())?;
+            let removed = {
+                let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                db::delete_memory_by_key(&conn, bot_id, key)?
+            };
+            let _ = app.emit("bot:memories_updated", json!({ "botId": bot_id }));
+            if removed {
+                Ok(format!("Deleted memory `{key}`"))
+            } else {
+                Ok(format!("No memory found for key `{key}`"))
+            }
+        }
+        other => Err(format!("Unknown tool: {other}")),
+    }
+}
+
+fn strip_html_to_text(input: &str) -> String {
+    let lower = input.to_lowercase();
+    if !lower.contains("<html") && !lower.contains("<body") && !lower.contains("<div") {
+        return input.trim().to_string();
+    }
+
+    // Remove <script> and <style> blocks first
+    let mut cleaned = remove_tag_blocks(input, "script");
+    cleaned = remove_tag_blocks(&cleaned, "style");
+
+    let mut out = String::with_capacity(cleaned.len() / 2);
+    let mut in_tag = false;
+    let mut last_space = false;
+
+    for ch in cleaned.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                if !last_space {
+                    out.push(' ');
+                    last_space = true;
+                }
+            }
+            _ if !in_tag => {
+                if ch == '\n' || ch == '\r' {
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    last_space = true;
+                } else if ch.is_whitespace() {
+                    if !last_space {
+                        out.push(' ');
+                        last_space = true;
+                    }
+                } else {
+                    out.push(ch);
+                    last_space = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    out.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .trim()
+        .to_string()
+}
+
+fn remove_tag_blocks(html: &str, tag: &str) -> String {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut result = String::with_capacity(html.len());
+    let mut rest = html;
+
+    while let Some(start) = rest.to_lowercase().find(&open) {
+        result.push_str(&rest[..start]);
+        let after_open = &rest[start..];
+        if let Some(end) = after_open.to_lowercase().find(&close) {
+            rest = &after_open[end + close.len()..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    result.push_str(rest);
+    result
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        format!("{}...", s.chars().take(max_chars).collect::<String>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn path_jail_blocks_traversal() {
+        let root = std::env::temp_dir().join(format!("michi_jail_{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+
+        assert!(resolve_workspace_path(&root, "notes/todo.md").is_ok());
+        assert!(resolve_workspace_path(&root, ".").is_ok());
+        assert!(resolve_workspace_path(&root, "../secret.txt").is_err());
+        assert!(resolve_workspace_path(&root, "a/../../secret.txt").is_err());
+        assert!(resolve_workspace_path(&root, "C:\\Windows\\win.ini").is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn approval_policies_match_spec() {
+        assert!(!requires_approval("autonomous", "run_command", false));
+        assert!(requires_approval("always", "read_file", false));
+        assert!(!requires_approval("always", "read_file", true));
+        assert!(requires_approval("sensitive", "run_command", false));
+        assert!(requires_approval("sensitive", "write_file", false));
+        assert!(requires_approval("sensitive", "delete_file", false));
+        assert!(!requires_approval("sensitive", "read_file", false));
+        assert!(!requires_approval("sensitive", "list_files", false));
+        assert!(!requires_approval("sensitive", "web_fetch", false));
+        assert!(!requires_approval("sensitive", "save_memory", false));
+    }
+}
