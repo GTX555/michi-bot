@@ -13,6 +13,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type {
+  AgyCliStatus,
   AppSettings,
   ProviderConfig,
   UpdateInfo,
@@ -24,6 +25,8 @@ interface SettingsViewProps {
   settings: AppSettings;
   providers: ProviderConfig[];
   updateInfo: UpdateInfo | null;
+  agyStatus: AgyCliStatus | null;
+  onRefreshAgy: () => void;
   onUpdateInfoChanged: (info: UpdateInfo) => void;
   onSettingsChanged: (settings: AppSettings) => void;
 }
@@ -32,6 +35,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   providers,
   updateInfo,
+  agyStatus,
+  onRefreshAgy,
   onUpdateInfoChanged,
   onSettingsChanged,
 }) => {
@@ -268,6 +273,172 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
 
+        {/* Engine Mode & Headless AGY CLI */}
+        <div
+          className="space-y-3 rounded-2xl border p-4"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                Engine Mode & Headless AGY CLI
+              </div>
+              <div className="mt-0.5 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                Run bots via your configured API keys or locally through headless `agy` CLI.
+              </div>
+            </div>
+            <button
+              onClick={onRefreshAgy}
+              className="btn-secondary flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>Detect AGY</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { id: "api", label: "API LLM Providers" },
+              { id: "agy", label: "Headless AGY CLI" },
+            ].map((mode) => (
+              <button
+                key={mode.id}
+                onClick={() => handleSave({ ...draft, engineMode: mode.id })}
+                className="btn-secondary rounded-xl py-2 font-medium"
+                style={{
+                  backgroundColor:
+                    draft.engineMode === mode.id ? "var(--bg-elevated)" : "var(--bg-app)",
+                  borderColor:
+                    draft.engineMode === mode.id
+                      ? "var(--text-primary)"
+                      : "var(--border-subtle)",
+                  color:
+                    draft.engineMode === mode.id
+                      ? "var(--text-primary)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="rounded-xl border px-3 py-2 text-[11px]"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {agyStatus?.installed ? (
+              <span className="font-mono">
+                Detected agy v{agyStatus.version} ({agyStatus.models.length} models) · {agyStatus.path}
+              </span>
+            ) : (
+              <span className="text-amber-300">
+                {agyStatus?.error || "agy CLI not detected yet. Click Detect AGY or set path below."}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block" style={{ color: "var(--text-secondary)" }}>
+                AGY Binary Path
+              </label>
+              <input
+                type="text"
+                value={draft.agyBinaryPath}
+                onChange={(e) => setDraft({ ...draft, agyBinaryPath: e.target.value })}
+                onBlur={() => handleSave(draft)}
+                placeholder="agy"
+                className="w-full rounded-xl border px-3 py-2 font-mono outline-none"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block" style={{ color: "var(--text-secondary)" }}>
+                Default AGY Model
+              </label>
+              <select
+                value={draft.agyDefaultModel || ""}
+                onChange={(e) =>
+                  handleSave({ ...draft, agyDefaultModel: e.target.value || null })
+                }
+                className="w-full rounded-xl border px-3 py-2 outline-none"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <option value="">AGY CLI Default</option>
+                {(agyStatus?.models || []).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block" style={{ color: "var(--text-secondary)" }}>
+                AGY Headless Permissions
+              </label>
+              <select
+                value={draft.agyPermissionMode}
+                onChange={(e) =>
+                  handleSave({ ...draft, agyPermissionMode: e.target.value })
+                }
+                className="w-full rounded-xl border px-3 py-2 outline-none"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <option value="default">Safe (Read-only)</option>
+                <option value="accept-edits">Accept Edits</option>
+                <option value="autonomous">Full Auto (Skip Permissions)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block" style={{ color: "var(--text-secondary)" }}>
+                AGY Reasoning Effort
+              </label>
+              <select
+                value={draft.agyEffort || ""}
+                onChange={(e) =>
+                  handleSave({ ...draft, agyEffort: e.target.value || null })
+                }
+                className="w-full rounded-xl border px-3 py-2 outline-none"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <option value="">Default</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">XHigh</option>
+                <option value="max">Max</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
         {/* Theme */}
         <div
           className="space-y-3 rounded-2xl border p-4"
@@ -484,7 +655,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {draft.workspacesRoot}
           </div>
           <p className="pt-1" style={{ color: "var(--text-muted)" }}>
-            Michi Bot v{updateInfo?.currentVersion || "0.2.0"} · Native Rust + WebView2 · MIT License
+            Michi Bot v{updateInfo?.currentVersion || "0.3.0"} · Native Rust + WebView2 · MIT License
           </p>
         </div>
       </div>

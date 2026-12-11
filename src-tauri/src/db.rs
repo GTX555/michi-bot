@@ -26,6 +26,7 @@ pub fn init_db(app_data_dir: &Path) -> Result<Connection, String> {
     init_schema(&conn)?;
     seed_if_empty(&conn, &workspaces_root)?;
     migrate_v2_remove_presets(&conn)?;
+    migrate_v3_agy_and_team(&conn)?;
 
     Ok(conn)
 }
@@ -74,6 +75,7 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
             approval_mode TEXT NOT NULL DEFAULT 'sensitive',
             enabled_tools_json TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'idle',
+            agy_conversation_id TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -87,6 +89,8 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
             tool_calls_json TEXT,
             created_at TEXT NOT NULL,
             routine_id TEXT,
+            sender_bot_id TEXT,
+            sender_bot_name TEXT,
             FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_messages_bot_created ON messages(bot_id, created_at);
@@ -308,6 +312,11 @@ pub fn seed_if_empty(conn: &Connection, workspaces_root: &Path) -> Result<(), St
         notifications_enabled: true,
         workspaces_root: workspaces_root.to_string_lossy().to_string(),
         update_repo: "GTX555/michi-bot".into(),
+        engine_mode: "api".into(),
+        agy_binary_path: "agy".into(),
+        agy_default_model: None,
+        agy_permission_mode: "accept-edits".into(),
+        agy_effort: None,
     };
     save_settings(conn, &default_settings)?;
 
@@ -366,6 +375,75 @@ pub fn migrate_v2_remove_presets(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn has_column(conn: &Connection, table: &str, col: &str) -> bool {
+    let sql = format!("PRAGMA table_info({table})");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return false;
+    };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return false;
+    };
+    for r in rows.flatten() {
+        if r == col {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn migrate_v3_agy_and_team(conn: &Connection) -> Result<(), String> {
+    if !has_column(conn, "bots", "agy_conversation_id") {
+        conn.execute("ALTER TABLE bots ADD COLUMN agy_conversation_id TEXT", [])
+            .map_err(|e| format!("Failed adding agy_conversation_id: {e}"))?;
+    }
+    if !has_column(conn, "messages", "sender_bot_id") {
+        conn.execute("ALTER TABLE messages ADD COLUMN sender_bot_id TEXT", [])
+            .map_err(|e| format!("Failed adding sender_bot_id: {e}"))?;
+    }
+    if !has_column(conn, "messages", "sender_bot_name") {
+        conn.execute("ALTER TABLE messages ADD COLUMN sender_bot_name TEXT", [])
+            .map_err(|e| format!("Failed adding sender_bot_name: {e}"))?;
+    }
+
+    let done: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'migrated_v3_team_tools'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+
+    if done.is_none() {
+        let bots = list_bots(conn)?;
+        for b in bots {
+            let mut tools = b.enabled_tools;
+            let mut changed = false;
+            for t in ["list_bots", "create_bot", "message_bot", "read_bot_chat"] {
+                if !tools.iter().any(|x| x == t) {
+                    tools.push(t.to_string());
+                    changed = true;
+                }
+            }
+            if changed {
+                let json = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".into());
+                let _ = conn.execute(
+                    "UPDATE bots SET enabled_tools_json = ?1 WHERE id = ?2",
+                    params![json, b.id],
+                );
+            }
+        }
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('migrated_v3_team_tools', '1')
+             ON CONFLICT(key) DO UPDATE SET value = '1'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
 pub fn get_settings(conn: &Connection, app_data_dir: &Path) -> Result<AppSettings, String> {
     let val: Option<String> = conn
         .query_row(
@@ -394,6 +472,11 @@ pub fn get_settings(conn: &Connection, app_data_dir: &Path) -> Result<AppSetting
             .to_string_lossy()
             .to_string(),
         update_repo: "GTX555/michi-bot".into(),
+        engine_mode: "api".into(),
+        agy_binary_path: "agy".into(),
+        agy_default_model: None,
+        agy_permission_mode: "accept-edits".into(),
+        agy_effort: None,
     })
 }
 
@@ -613,8 +696,9 @@ fn map_bot_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bot> {
         approval_mode: row.get(15)?,
         enabled_tools,
         status: row.get(17)?,
-        created_at: row.get(18)?,
-        updated_at: row.get(19)?,
+        agy_conversation_id: row.get(18)?,
+        created_at: row.get(19)?,
+        updated_at: row.get(20)?,
     })
 }
 
@@ -624,7 +708,7 @@ pub fn list_bots(conn: &Connection) -> Result<Vec<Bot>, String> {
             "SELECT id, name, role, avatar_shape, accent_color, section_id,
                     is_primary, is_pinned, sort_order, system_prompt, provider_id, model,
                     temperature, max_steps, workspace_dir, approval_mode, enabled_tools_json,
-                    status, created_at, updated_at
+                    status, agy_conversation_id, created_at, updated_at
              FROM bots ORDER BY is_primary DESC, sort_order ASC, created_at ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -641,13 +725,47 @@ pub fn get_bot(conn: &Connection, id: &str) -> Result<Option<Bot>, String> {
         "SELECT id, name, role, avatar_shape, accent_color, section_id,
                 is_primary, is_pinned, sort_order, system_prompt, provider_id, model,
                 temperature, max_steps, workspace_dir, approval_mode, enabled_tools_json,
-                status, created_at, updated_at
+                status, agy_conversation_id, created_at, updated_at
          FROM bots WHERE id = ?1",
         params![id],
         map_bot_row,
     )
     .optional()
     .map_err(|e| e.to_string())
+}
+
+pub fn find_bot_by_name_or_id(conn: &Connection, query: &str) -> Result<Option<Bot>, String> {
+    let clean = query.trim();
+    if clean.is_empty() {
+        return Ok(None);
+    }
+    if let Some(by_id) = get_bot(conn, clean)? {
+        return Ok(Some(by_id));
+    }
+    conn.query_row(
+        "SELECT id, name, role, avatar_shape, accent_color, section_id,
+                is_primary, is_pinned, sort_order, system_prompt, provider_id, model,
+                temperature, max_steps, workspace_dir, approval_mode, enabled_tools_json,
+                status, agy_conversation_id, created_at, updated_at
+         FROM bots WHERE LOWER(TRIM(name)) = LOWER(?1) LIMIT 1",
+        params![clean],
+        map_bot_row,
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+pub fn set_bot_agy_conversation_id(
+    conn: &Connection,
+    bot_id: &str,
+    conv_id: Option<&str>,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE bots SET agy_conversation_id = ?1 WHERE id = ?2",
+        params![conv_id, bot_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn create_bot(
@@ -678,6 +796,10 @@ pub fn create_bot(
             "web_fetch".into(),
             "save_memory".into(),
             "delete_memory".into(),
+            "list_bots".into(),
+            "create_bot".into(),
+            "message_bot".into(),
+            "read_bot_chat".into(),
         ]
     });
     let tools_json = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".into());
@@ -844,7 +966,7 @@ pub fn list_messages(
 ) -> Result<Vec<ChatMessage>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id
+            "SELECT id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id, sender_bot_id, sender_bot_name
              FROM messages WHERE bot_id = ?1 ORDER BY created_at DESC LIMIT ?2",
         )
         .map_err(|e| e.to_string())?;
@@ -859,6 +981,8 @@ pub fn list_messages(
                 tool_calls_json: row.get(5)?,
                 created_at: row.get(6)?,
                 routine_id: row.get(7)?,
+                sender_bot_id: row.get(8)?,
+                sender_bot_name: row.get(9)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -872,8 +996,8 @@ pub fn list_messages(
 
 pub fn insert_message(conn: &Connection, msg: &ChatMessage) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO messages (id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO messages (id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id, sender_bot_id, sender_bot_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             msg.id,
             msg.bot_id,
@@ -882,7 +1006,9 @@ pub fn insert_message(conn: &Connection, msg: &ChatMessage) -> Result<(), String
             msg.reasoning,
             msg.tool_calls_json,
             msg.created_at,
-            msg.routine_id
+            msg.routine_id,
+            msg.sender_bot_id,
+            msg.sender_bot_name
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -894,6 +1020,11 @@ pub fn clear_messages(conn: &Connection, bot_id: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     conn.execute(
         "DELETE FROM tool_executions WHERE bot_id = ?1",
+        params![bot_id],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE bots SET agy_conversation_id = NULL WHERE id = ?1",
         params![bot_id],
     )
     .map_err(|e| e.to_string())?;

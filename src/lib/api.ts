@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AgyCliStatus,
   AppSettings,
   BootstrapState,
   Bot,
@@ -124,4 +125,7 @@ export const api = {
     assetName: string;
     expectedDigest: string | null;
   }) => invoke<void>("install_update", params),
+
+  checkAgyCli: () => invoke<AgyCliStatus>("check_agy_cli"),
+  listBots: () => invoke<Bot[]>("list_bots"),
 };

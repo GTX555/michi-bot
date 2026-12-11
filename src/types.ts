@@ -58,6 +58,7 @@ export interface Bot {
   approvalMode: ApprovalPolicy | string;
   enabledTools: string[];
   status: BotStatus | string;
+  agyConversationId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -80,6 +81,8 @@ export interface ChatMessage {
   toolCallsJson?: string | null;
   createdAt: string;
   routineId?: string | null;
+  senderBotId?: string | null;
+  senderBotName?: string | null;
 }
 
 export interface ToolExecutionRecord {
@@ -144,6 +147,24 @@ export interface AppSettings {
   notificationsEnabled: boolean;
   workspacesRoot: string;
   updateRepo: string;
+  engineMode: "api" | "agy" | string;
+  agyBinaryPath: string;
+  agyDefaultModel: string | null;
+  agyPermissionMode: "default" | "accept-edits" | "autonomous" | string;
+  agyEffort: string | null;
+}
+
+export interface AgyModelInfo {
+  id: string;
+  label: string;
+}
+
+export interface AgyCliStatus {
+  installed: boolean;
+  version: string;
+  path: string;
+  models: AgyModelInfo[];
+  error: string | null;
 }
 
 export interface UpdateInfo {
@@ -214,4 +235,8 @@ export const ALL_TOOLS: { id: string; label: string; desc: string; sensitive: bo
   { id: "web_fetch", label: "Web Fetch", desc: "Read public HTTP/HTTPS pages", sensitive: false },
   { id: "save_memory", label: "Save Memory", desc: "Persist long-term bot facts", sensitive: false },
   { id: "delete_memory", label: "Delete Memory", desc: "Remove stored bot facts", sensitive: false },
+  { id: "list_bots", label: "List Bots", desc: "Inspect teammates in roster", sensitive: false },
+  { id: "create_bot", label: "Create Bot", desc: "Spawn a new specialized bot", sensitive: false },
+  { id: "message_bot", label: "Message Bot", desc: "Talk to and delegate tasks to other bots", sensitive: false },
+  { id: "read_bot_chat", label: "Read Bot Chat", desc: "Read another bot's conversation", sensitive: false },
 ];

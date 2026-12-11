@@ -4,12 +4,13 @@ use chrono::Utc;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::agent;
+use crate::agy;
 use crate::db;
 use crate::llm;
 use crate::models::{
-    AppSettings, ApprovalDecision, BootstrapState, Bot, BotMemory, BotTemplate, ChatMessage,
-    ConnectionTestResult, CreateBotInput, PendingApproval, ProviderConfig, Routine, RoutineRun,
-    SaveRoutineInput, SidebarSection, ToolExecutionRecord, UpdateBotInput, UpdateInfo,
+    AgyCliStatus, AppSettings, ApprovalDecision, BootstrapState, Bot, BotMemory, BotTemplate,
+    ChatMessage, ConnectionTestResult, CreateBotInput, PendingApproval, ProviderConfig, Routine,
+    RoutineRun, SaveRoutineInput, SidebarSection, ToolExecutionRecord, UpdateBotInput, UpdateInfo,
     WorkspaceFileEntry,
 };
 use crate::scheduler;
@@ -397,4 +398,19 @@ pub async fn install_update(
         expected_digest,
     )
     .await
+}
+
+#[tauri::command]
+pub async fn check_agy_cli(state: State<'_, AppState>) -> Result<AgyCliStatus, String> {
+    let binary = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        db::get_settings(&conn, &state.app_data_dir)?.agy_binary_path
+    };
+    Ok(agy::check_agy_cli(&binary).await)
+}
+
+#[tauri::command]
+pub fn list_bots(state: State<'_, AppState>) -> Result<Vec<Bot>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_bots(&conn)
 }

@@ -1,4 +1,5 @@
 mod agent;
+mod agy;
 mod commands;
 mod db;
 mod llm;
@@ -179,6 +180,8 @@ pub fn run() {
             commands::save_settings,
             commands::check_for_updates,
             commands::install_update,
+            commands::check_agy_cli,
+            commands::list_bots,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Michi Bot");

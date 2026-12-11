@@ -9,7 +9,9 @@ Built with **Rust + Tauri v2 + WebView2 + React + TypeScript + Tailwind CSS**, M
 ## Features
 
 - **Clean Roster Workspace**: Create your own custom bots from scratch (no preset clutter), organized into pinned and collapsible sidebar sections with 8 distinct Michi portrait variants.
-- **Chatbar Model Selector**: Switch between any enabled provider and model directly from the chatbar composer while typing.
+- **Chatbar Model Selector**: Switch between any enabled API provider/model or **Headless AGY CLI** directly from the chatbar composer while typing.
+- **Headless AGY CLI Mode**: Use your local `agy` CLI (`--output-format stream-json`) instead of external API keys, with per-bot or global `[ API | AGY ]` switching, live model discovery (`agy models`), reasoning effort, and permission controls.
+- **Multi-Bot Team Collaboration**: Bots can inspect the roster (`list_bots`), spawn new specialized bots (`create_bot`), delegate tasks and chat with each other (`message_bot`), and read teammate histories (`read_bot_chat`) across both API and AGY modes.
 - **Universal LLM API Support**:
   - **OpenAI**, **Anthropic**, **Google Gemini**, **xAI (Grok)**, **OpenRouter**, **Ollama**, **LM Studio**, and **any custom OpenAI-compatible base URL**
   - Built-in **Fetch Models** & **Test Connection** diagnostics with live latency readout
@@ -24,8 +26,8 @@ Built with **Rust + Tauri v2 + WebView2 + React + TypeScript + Tailwind CSS**, M
 ## Installation (Windows)
 
 Download the latest installer from the [Releases](https://github.com/GTX555/michi-bot/releases) page:
-- **NSIS Setup**: `Michi.Bot_0.2.0_x64-setup.exe`
-- **MSI Installer**: `Michi.Bot_0.2.0_x64_en-US.msi`
+- **NSIS Setup**: `Michi.Bot_0.3.0_x64-setup.exe`
+- **MSI Installer**: `Michi.Bot_0.3.0_x64_en-US.msi`
 
 > **Note**: Requires Windows 10/11 with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
 

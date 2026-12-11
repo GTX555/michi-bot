@@ -25,6 +25,8 @@ interface TitleBarProps {
   onJumpToApprovals: () => void;
   updateInfo: UpdateInfo | null;
   onOpenUpdates: () => void;
+  engineMode: "api" | "agy" | string;
+  onToggleEngineMode: (mode: "api" | "agy") => void;
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({
@@ -37,6 +39,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onJumpToApprovals,
   updateInfo,
   onOpenUpdates,
+  engineMode,
+  onToggleEngineMode,
 }) => {
   const [maximized, setMaximized] = useState(false);
 
@@ -125,8 +129,38 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </kbd>
       </button>
 
-      {/* Right: Update pill, Approvals pill, theme toggle, native Windows window controls */}
+      {/* Right: Engine Mode pill, Update pill, Approvals pill, theme toggle, window controls */}
       <div className="flex items-center gap-1">
+        <div
+          className="mr-1 flex h-6 items-center rounded-lg border p-0.5 text-[10.5px] font-medium"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            borderColor: "var(--border-subtle)",
+          }}
+          title="Switch default execution engine between API LLMs and Headless AGY CLI"
+        >
+          <button
+            onClick={() => onToggleEngineMode("api")}
+            className="rounded-md px-2 py-0.5 transition-all"
+            style={{
+              backgroundColor: engineMode !== "agy" ? "var(--bg-elevated)" : "transparent",
+              color: engineMode !== "agy" ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+          >
+            API
+          </button>
+          <button
+            onClick={() => onToggleEngineMode("agy")}
+            className="rounded-md px-2 py-0.5 transition-all"
+            style={{
+              backgroundColor: engineMode === "agy" ? "var(--bg-elevated)" : "transparent",
+              color: engineMode === "agy" ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+          >
+            AGY
+          </button>
+        </div>
+
         {updateInfo?.updateAvailable && (
           <button
             onClick={onOpenUpdates}

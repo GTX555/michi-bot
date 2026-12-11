@@ -6,9 +6,10 @@ use chrono::{DateTime, Local};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
+use crate::agent::{self, DelegationContext};
 use crate::db;
 use crate::llm::LlmToolSpec;
-use crate::models::WorkspaceFileEntry;
+use crate::models::{CreateBotInput, WorkspaceFileEntry};
 use crate::state::AppState;
 
 const MAX_READ_BYTES: usize = 64 * 1024;
@@ -59,6 +60,19 @@ pub fn summarize_tool_call(tool_name: &str, args: &Value) -> String {
         "delete_memory" => {
             let k = args.get("key").and_then(|v| v.as_str()).unwrap_or("memory");
             format!("Delete memory `{k}`")
+        }
+        "list_bots" => "List bots in team roster".into(),
+        "create_bot" => {
+            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("bot");
+            format!("Create bot `{name}`")
+        }
+        "message_bot" => {
+            let target = args.get("bot").and_then(|v| v.as_str()).unwrap_or("bot");
+            format!("Message `{target}`")
+        }
+        "read_bot_chat" => {
+            let target = args.get("bot").and_then(|v| v.as_str()).unwrap_or("bot");
+            format!("Read chat of `{target}`")
         }
         _ => format!("Run `{tool_name}`"),
     }
@@ -197,6 +211,84 @@ pub fn get_tool_specs(enabled_tools: &[String]) -> Vec<LlmToolSpec> {
                 "required": ["key"]
             }),
         },
+        LlmToolSpec {
+            name: "list_bots".into(),
+            description: "List all bots currently in the Michi Bot team roster with their roles, statuses, and models.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {}
+            }),
+        },
+        LlmToolSpec {
+            name: "create_bot".into(),
+            description: "Create a new specialized teammate bot in Michi Bot.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Short name for the new bot."
+                    },
+                    "role": {
+                        "type": "string",
+                        "description": "Role or specialty (e.g. 'Researcher', 'Code Reviewer')."
+                    },
+                    "system_prompt": {
+                        "type": "string",
+                        "description": "System instructions defining the bot's behavior."
+                    },
+                    "avatar": {
+                        "type": "string",
+                        "description": "Michi portrait variant: classic, noir, shades, pixel, coder, boss, sketch, or film."
+                    },
+                    "engine": {
+                        "type": "string",
+                        "description": "Optional engine override: 'agy' for headless AGY CLI, or 'api' for default API."
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "Optional model ID override."
+                    }
+                },
+                "required": ["name", "system_prompt"]
+            }),
+        },
+        LlmToolSpec {
+            name: "message_bot".into(),
+            description: "Send a task or message to another bot in the roster, run its turn, and return its reply.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "bot": {
+                        "type": "string",
+                        "description": "Target bot's exact name or ID."
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Prompt or instructions to send to the target bot."
+                    }
+                },
+                "required": ["bot", "message"]
+            }),
+        },
+        LlmToolSpec {
+            name: "read_bot_chat".into(),
+            description: "Read recent messages from another bot's conversation history.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "bot": {
+                        "type": "string",
+                        "description": "Target bot's name or ID."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Number of recent messages to read (default 10, max 30)."
+                    }
+                },
+                "required": ["bot"]
+            }),
+        },
     ];
 
     all.into_iter()
@@ -321,6 +413,7 @@ pub async fn execute_tool(
     workspace_dir: &str,
     tool_name: &str,
     args: &Value,
+    delegation: &DelegationContext,
 ) -> Result<String, String> {
     let ws_root = PathBuf::from(workspace_dir);
 
@@ -504,6 +597,199 @@ pub async fn execute_tool(
             } else {
                 Ok(format!("No memory found for key `{key}`"))
             }
+        }
+        "list_bots" => {
+            let bots = {
+                let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                db::list_bots(&conn)?
+            };
+            if bots.is_empty() {
+                return Ok("No bots currently exist in the roster.".into());
+            }
+            let lines: Vec<String> = bots
+                .into_iter()
+                .map(|b| {
+                    let marker = if b.id == bot_id { " (you)" } else { "" };
+                    let engine = b
+                        .provider_id
+                        .as_deref()
+                        .unwrap_or("global-default");
+                    let mdl = b.model.as_deref().unwrap_or("default");
+                    format!(
+                        "- {}{} [id: {}] — {} | avatar: {} | status: {} | engine: {}/{}",
+                        b.name, marker, b.id, b.role, b.avatar_shape, b.status, engine, mdl
+                    )
+                })
+                .collect();
+            Ok(lines.join("\n"))
+        }
+        "create_bot" => {
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Missing 'name' argument".to_string())?;
+            let system_prompt = args
+                .get("system_prompt")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Missing 'system_prompt' argument".to_string())?;
+            let role = args
+                .get("role")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("AI Teammate");
+            let avatar_raw = args
+                .get("avatar")
+                .and_then(|v| v.as_str())
+                .unwrap_or("classic")
+                .trim()
+                .to_lowercase();
+            let avatar = if matches!(
+                avatar_raw.as_str(),
+                "classic" | "noir" | "shades" | "pixel" | "coder" | "boss" | "sketch" | "film"
+            ) {
+                avatar_raw
+            } else {
+                "classic".to_string()
+            };
+            let engine = args
+                .get("engine")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_lowercase());
+            let provider_id = match engine.as_deref() {
+                Some("agy") | Some("agy-cli") => Some("agy-cli".to_string()),
+                _ => None,
+            };
+            let model = args
+                .get("model")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+
+            let created = {
+                let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                if let Some(existing) = db::find_bot_by_name_or_id(&conn, name)? {
+                    return Err(format!(
+                        "A bot named '{}' already exists (id: {})",
+                        existing.name, existing.id
+                    ));
+                }
+                let sections = db::list_sections(&conn)?;
+                let section_id = sections
+                    .first()
+                    .map(|s| s.id.clone())
+                    .unwrap_or_else(|| "sec-bots".into());
+
+                db::create_bot(
+                    &conn,
+                    &state.app_data_dir,
+                    CreateBotInput {
+                        name: name.to_string(),
+                        role: role.to_string(),
+                        avatar_shape: avatar,
+                        accent_color: "#F4F4F6".into(),
+                        section_id,
+                        system_prompt: system_prompt.to_string(),
+                        provider_id,
+                        model,
+                        temperature: None,
+                        max_steps: None,
+                        approval_mode: None,
+                        enabled_tools: None,
+                    },
+                )?
+            };
+
+            let _ = app.emit("bots:updated", json!({ "botId": created.id }));
+            Ok(format!(
+                "Created bot '{}' (id: {}, role: {}, workspace: {})",
+                created.name, created.id, created.role, created.workspace_dir
+            ))
+        }
+        "message_bot" => {
+            let target_query = args
+                .get("bot")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Missing 'bot' argument".to_string())?;
+            let message_text = args
+                .get("message")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Missing 'message' argument".to_string())?;
+
+            let (caller_name, target_bot) = {
+                let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                let caller = db::get_bot(&conn, bot_id)?
+                    .map(|b| b.name)
+                    .unwrap_or_else(|| "Teammate".into());
+                let target = db::find_bot_by_name_or_id(&conn, target_query)?
+                    .ok_or_else(|| format!("Target bot '{target_query}' not found"))?;
+                (caller, target)
+            };
+
+            if target_bot.id == bot_id {
+                return Err("A bot cannot message itself".into());
+            }
+
+            let next_ctx = delegation.child(bot_id.to_string(), caller_name);
+            let reply = agent::run_bot_turn_delegated(
+                app.clone(),
+                state,
+                target_bot.id.clone(),
+                message_text.to_string(),
+                None,
+                next_ctx,
+            )
+            .await?;
+
+            Ok(format!("[Reply from {}]:\n{}", target_bot.name, reply.content))
+        }
+        "read_bot_chat" => {
+            let target_query = args
+                .get("bot")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Missing 'bot' argument".to_string())?;
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(10)
+                .clamp(1, 30);
+
+            let (target_bot, msgs) = {
+                let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                let target = db::find_bot_by_name_or_id(&conn, target_query)?
+                    .ok_or_else(|| format!("Bot '{target_query}' not found"))?;
+                let msgs = db::list_messages(&conn, &target.id, limit)?;
+                (target, msgs)
+            };
+
+            if msgs.is_empty() {
+                return Ok(format!("{} has no chat messages yet.", target_bot.name));
+            }
+            let lines: Vec<String> = msgs
+                .into_iter()
+                .map(|m| {
+                    let who = if m.role == "user" {
+                        m.sender_bot_name
+                            .map(|n| format!("Bot:{n}"))
+                            .unwrap_or_else(|| "User".into())
+                    } else {
+                        target_bot.name.clone()
+                    };
+                    format!("[{who}] {}", truncate_chars(&m.content, 600))
+                })
+                .collect();
+            Ok(lines.join("\n\n"))
         }
         other => Err(format!("Unknown tool: {other}")),
     }

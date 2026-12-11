@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { X, Download, Trash2, Save } from "lucide-react";
 import {
   ALL_TOOLS,
+  type AgyCliStatus,
   type Bot,
   type ProviderConfig,
   type SidebarSection,
@@ -13,6 +14,7 @@ interface BotDetailsDrawerProps {
   bot: Bot;
   sections: SidebarSection[];
   providers: ProviderConfig[];
+  agyStatus: AgyCliStatus | null;
   onClose: () => void;
   onUpdated: (bot: Bot) => void;
   onDeleted: (botId: string) => void;
@@ -22,6 +24,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
   bot,
   sections,
   providers,
+  agyStatus,
   onClose,
   onUpdated,
   onDeleted,
@@ -271,15 +274,19 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
           </div>
           <div>
             <label className="mb-1 block" style={{ color: "var(--text-secondary)" }}>
-              Provider
+              Engine / Provider
             </label>
             <select
               value={providerId}
               onChange={(e) => {
                 const pid = e.target.value;
                 setProviderId(pid);
-                const p = providers.find((x) => x.id === pid);
-                setModel(p ? p.defaultModel : "");
+                if (pid === "agy-cli") {
+                  setModel(agyStatus?.models[0]?.id || "");
+                } else {
+                  const p = providers.find((x) => x.id === pid);
+                  setModel(p ? p.defaultModel : "");
+                }
               }}
               className="w-full rounded-lg border px-2 py-1.5 outline-none"
               style={{
@@ -289,6 +296,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
               }}
             >
               <option value="">Inherit Global Default</option>
+              <option value="agy-cli">Headless AGY CLI</option>
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -307,7 +315,11 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
                 list="bot-model-suggestions"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder={selectedProvider?.defaultModel || "e.g. gpt-4.1"}
+                placeholder={
+                  providerId === "agy-cli"
+                    ? "Leave blank for AGY default"
+                    : selectedProvider?.defaultModel || "e.g. gpt-4.1"
+                }
                 className="w-full rounded-lg border px-2.5 py-1.5 font-mono text-[11px] outline-none"
                 style={{
                   backgroundColor: "var(--bg-surface)",
@@ -316,9 +328,15 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
                 }}
               />
               <datalist id="bot-model-suggestions">
-                {(selectedProvider?.models || []).map((m) => (
-                  <option key={m} value={m} />
-                ))}
+                {providerId === "agy-cli"
+                  ? (agyStatus?.models || []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))
+                  : (selectedProvider?.models || []).map((m) => (
+                      <option key={m} value={m} />
+                    ))}
               </datalist>
             </div>
           )}

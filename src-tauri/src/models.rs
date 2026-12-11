@@ -48,6 +48,8 @@ pub struct Bot {
     pub enabled_tools: Vec<String>,
     /// One of: idle | thinking | running | awaiting_approval
     pub status: String,
+    #[serde(default)]
+    pub agy_conversation_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -63,6 +65,10 @@ pub struct ChatMessage {
     pub tool_calls_json: Option<String>,
     pub created_at: String,
     pub routine_id: Option<String>,
+    #[serde(default)]
+    pub sender_bot_id: Option<String>,
+    #[serde(default)]
+    pub sender_bot_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +140,18 @@ fn default_update_repo() -> String {
     "GTX555/michi-bot".into()
 }
 
+fn default_engine_mode() -> String {
+    "api".into()
+}
+
+fn default_agy_binary_path() -> String {
+    "agy".into()
+}
+
+fn default_agy_permission_mode() -> String {
+    "accept-edits".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -147,6 +165,35 @@ pub struct AppSettings {
     pub workspaces_root: String,
     #[serde(default = "default_update_repo")]
     pub update_repo: String,
+    /// api | agy
+    #[serde(default = "default_engine_mode")]
+    pub engine_mode: String,
+    #[serde(default = "default_agy_binary_path")]
+    pub agy_binary_path: String,
+    #[serde(default)]
+    pub agy_default_model: Option<String>,
+    /// default | accept-edits | autonomous
+    #[serde(default = "default_agy_permission_mode")]
+    pub agy_permission_mode: String,
+    #[serde(default)]
+    pub agy_effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyModelInfo {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyCliStatus {
+    pub installed: bool,
+    pub version: String,
+    pub path: String,
+    pub models: Vec<AgyModelInfo>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

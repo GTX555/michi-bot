@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Plus, Cpu } from "lucide-react";
 import type {
+  AgyCliStatus,
   AppSettings,
   Bot,
   ChatMessage,
@@ -56,6 +57,14 @@ export function App() {
   const [showPalette, setShowPalette] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [agyStatus, setAgyStatus] = useState<AgyCliStatus | null>(null);
+
+  const refreshAgyStatus = useCallback(() => {
+    api
+      .checkAgyCli()
+      .then(setAgyStatus)
+      .catch(() => {});
+  }, []);
 
   const loadMessages = useCallback(async (botId: string) => {
     try {
@@ -81,7 +90,8 @@ export function App() {
       })
       .finally(() => setLoading(false));
 
-    // Quiet background update check
+    // Quiet background update & AGY CLI check
+    refreshAgyStatus();
     const timer = setTimeout(() => {
       api
         .checkForUpdates()
@@ -89,7 +99,7 @@ export function App() {
         .catch(() => {});
     }, 1800);
     return () => clearTimeout(timer);
-  }, [loadMessages]);
+  }, [loadMessages, refreshAgyStatus]);
 
   const effectiveTheme = resolveTheme(settings?.theme || "dark");
   useEffect(() => {
@@ -229,6 +239,13 @@ export function App() {
       setShowPalette(true);
     }).then((u) => unsubs.push(u));
 
+    listen("bots:updated", () => {
+      api
+        .listBots()
+        .then(setBots)
+        .catch(() => {});
+    }).then((u) => unsubs.push(u));
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -241,6 +258,7 @@ export function App() {
 
   const hasConfiguredProvider = useMemo(
     () =>
+      (settings?.engineMode === "agy" && Boolean(agyStatus?.installed)) ||
       providers.some(
         (p) =>
           p.enabled &&
@@ -248,8 +266,17 @@ export function App() {
             p.kind === "ollama" ||
             p.kind === "lmstudio")
       ),
-    [providers]
+    [providers, settings?.engineMode, agyStatus?.installed]
   );
+
+  const handleToggleEngineMode = async (mode: "api" | "agy") => {
+    if (!settings) return;
+    const saved = await api.saveSettings({ ...settings, engineMode: mode });
+    setSettings(saved);
+    if (mode === "agy" && !agyStatus) {
+      refreshAgyStatus();
+    }
+  };
 
   const handleSendMessage = async (text: string) => {
     if (!activeBot) return;
@@ -375,6 +402,8 @@ export function App() {
         }}
         updateInfo={updateInfo}
         onOpenUpdates={() => setActiveView("settings")}
+        engineMode={settings.engineMode}
+        onToggleEngineMode={handleToggleEngineMode}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -452,12 +481,16 @@ export function App() {
           <>
             <ChatPane
               bot={activeBot}
+              bots={bots}
               messages={messagesByBot[activeBot.id] || []}
               liveStream={liveStreams[activeBot.id] || null}
               pendingApprovals={pendingApprovals}
               providers={providers}
               defaultProviderId={settings.defaultProviderId}
               defaultModel={settings.defaultModel}
+              engineMode={settings.engineMode}
+              agyStatus={agyStatus}
+              agyDefaultModel={settings.agyDefaultModel}
               hasConfiguredProvider={hasConfiguredProvider}
               rightPanel={rightPanel}
               errorBanner={errorBanner}
@@ -474,7 +507,13 @@ export function App() {
               }}
               onToggleRightPanel={setRightPanel}
               onQuickSwitchModel={handleQuickSwitchModel}
+              onSelectBot={(id) => {
+                setActiveBotId(id);
+                setActiveView("chat");
+              }}
+              onRefreshAgy={refreshAgyStatus}
               onOpenProviders={() => setActiveView("providers")}
+              onOpenSettings={() => setActiveView("settings")}
             />
 
             {rightPanel === "computer" && (
@@ -489,6 +528,7 @@ export function App() {
                 bot={activeBot}
                 sections={sections}
                 providers={providers}
+                agyStatus={agyStatus}
                 onClose={() => setRightPanel("none")}
                 onUpdated={(updated) =>
                   setBots((prev) =>
@@ -530,6 +570,8 @@ export function App() {
             settings={settings}
             providers={providers}
             updateInfo={updateInfo}
+            agyStatus={agyStatus}
+            onRefreshAgy={refreshAgyStatus}
             onUpdateInfoChanged={setUpdateInfo}
             onSettingsChanged={setSettings}
           />

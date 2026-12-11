@@ -18,8 +18,10 @@ import {
   Cpu,
   Paperclip,
   Search,
+  RefreshCw,
 } from "lucide-react";
 import type {
+  AgyCliStatus,
   Bot,
   ChatMessage,
   InlineToolTrace,
@@ -41,12 +43,16 @@ export interface LiveStreamState {
 
 interface ChatPaneProps {
   bot: Bot;
+  bots: Bot[];
   messages: ChatMessage[];
   liveStream: LiveStreamState | null;
   pendingApprovals: PendingApproval[];
   providers: ProviderConfig[];
   defaultProviderId: string | null;
   defaultModel: string | null;
+  engineMode: "api" | "agy" | string;
+  agyStatus: AgyCliStatus | null;
+  agyDefaultModel: string | null;
   hasConfiguredProvider: boolean;
   rightPanel: RightPanelMode;
   errorBanner: string | null;
@@ -57,7 +63,10 @@ interface ChatPaneProps {
   onResolveApproval: (id: string, decision: "approve" | "approve_session" | "reject") => void;
   onToggleRightPanel: (mode: RightPanelMode) => void;
   onQuickSwitchModel: (providerId: string | null, model: string | null) => void;
+  onSelectBot: (botId: string) => void;
+  onRefreshAgy: () => void;
   onOpenProviders: () => void;
+  onOpenSettings: () => void;
 }
 
 function parseTraces(raw?: string | null): InlineToolTrace[] {
@@ -210,12 +219,16 @@ const ReasoningAccordion: React.FC<{ reasoning: string }> = ({ reasoning }) => {
 
 export const ChatPane: React.FC<ChatPaneProps> = ({
   bot,
+  bots,
   messages,
   liveStream,
   pendingApprovals,
   providers,
   defaultProviderId,
   defaultModel,
+  engineMode,
+  agyStatus,
+  agyDefaultModel,
   hasConfiguredProvider,
   rightPanel,
   errorBanner,
@@ -226,10 +239,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onResolveApproval,
   onToggleRightPanel,
   onQuickSwitchModel,
+  onSelectBot,
+  onRefreshAgy,
   onOpenProviders,
+  onOpenSettings,
 }) => {
   const [draft, setDraft] = useState("");
   const [showModelMenu, setShowModelMenu] = useState(false);
+  const [modelTab, setModelTab] = useState<"api" | "agy">("api");
   const [modelSearch, setModelSearch] = useState("");
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[]>([]);
@@ -238,6 +255,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const modelMenuRef = useRef<HTMLDivElement>(null);
 
   const isStreaming = bot.status !== "idle" || (liveStream && liveStream.botId === bot.id);
+  const usingAgy = bot.providerId === "agy-cli" || (!bot.providerId && engineMode === "agy");
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -255,6 +273,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   }, [showModelMenu]);
 
   const resolvedModelInfo = useMemo(() => {
+    if (usingAgy) {
+      const mdlId = bot.model || (!bot.providerId ? agyDefaultModel : null);
+      const found = agyStatus?.models.find((m) => m.id === mdlId);
+      return {
+        providerName: "AGY CLI",
+        modelName: found?.label || mdlId || "AGY Default",
+      };
+    }
+
     const prov =
       providers.find((p) => p.id === bot.providerId) ||
       providers.find((p) => p.id === defaultProviderId) ||
@@ -269,7 +296,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       prov.models[0] ||
       "model";
     return { providerName: prov.name, modelName: mdl };
-  }, [bot, providers, defaultProviderId, defaultModel]);
+  }, [usingAgy, bot, agyDefaultModel, agyStatus, providers, defaultProviderId, defaultModel]);
 
   const botApprovals = useMemo(
     () => pendingApprovals.filter((a) => a.botId === bot.id),
@@ -453,6 +480,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
           {messages.map((msg) => {
             if (msg.role === "user") {
+              const senderBot = msg.senderBotId
+                ? bots.find((b) => b.id === msg.senderBotId)
+                : null;
               return (
                 <div key={msg.id} className="animate-message flex justify-end">
                   <div className="max-w-[82%]">
@@ -460,6 +490,20 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       <div className="mb-1 flex items-center justify-end gap-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
                         <Clock className="h-3 w-3" />
                         <span>Scheduled Routine</span>
+                      </div>
+                    )}
+                    {msg.senderBotName && (
+                      <div className="mb-1 flex justify-end">
+                        <button
+                          onClick={() => msg.senderBotId && onSelectBot(msg.senderBotId)}
+                          className="btn-secondary inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {senderBot && (
+                            <BotAvatar shape={senderBot.avatarShape} size="xs" />
+                          )}
+                          <span>From {msg.senderBotName}</span>
+                        </button>
                       </div>
                     )}
                     <div
@@ -659,10 +703,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   onClick={() => {
                     setShowAttachMenu(false);
                     setModelSearch("");
+                    setModelTab(usingAgy ? "agy" : "api");
                     setShowModelMenu((v) => !v);
                   }}
-                  className="btn-secondary flex h-7 max-w-[260px] items-center gap-1.5 rounded-lg px-2.5 text-[11.5px]"
-                  title="Select LLM model for this bot"
+                  className="btn-secondary flex h-7 max-w-[270px] items-center gap-1.5 rounded-lg px-2.5 text-[11.5px]"
+                  title="Select LLM model or Headless AGY CLI for this bot"
                 >
                   <Cpu className="h-3 w-3 shrink-0" style={{ color: "var(--text-secondary)" }} />
                   <span className="truncate font-medium" style={{ color: "var(--text-primary)" }}>
@@ -688,6 +733,36 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       boxShadow: "var(--shadow-popover)",
                     }}
                   >
+                    {/* API vs AGY CLI mode tabs */}
+                    <div
+                      className="mb-1.5 grid grid-cols-2 gap-1 rounded-lg border p-0.5 text-[11px] font-medium"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <button
+                        onClick={() => setModelTab("api")}
+                        className="rounded-md py-1 transition-colors"
+                        style={{
+                          backgroundColor: modelTab === "api" ? "var(--bg-elevated)" : "transparent",
+                          color: modelTab === "api" ? "var(--text-primary)" : "var(--text-muted)",
+                        }}
+                      >
+                        API Models
+                      </button>
+                      <button
+                        onClick={() => setModelTab("agy")}
+                        className="rounded-md py-1 transition-colors"
+                        style={{
+                          backgroundColor: modelTab === "agy" ? "var(--bg-elevated)" : "transparent",
+                          color: modelTab === "agy" ? "var(--text-primary)" : "var(--text-muted)",
+                        }}
+                      >
+                        AGY CLI (Headless)
+                      </button>
+                    </div>
+
                     <div
                       className="mb-1 flex items-center gap-2 rounded-lg border px-2 py-1"
                       style={{
@@ -705,80 +780,143 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
                         style={{ color: "var(--text-primary)" }}
                       />
+                      {modelTab === "agy" && (
+                        <button
+                          onClick={onRefreshAgy}
+                          title="Refresh agy models"
+                          className="btn-ghost rounded p-0.5"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
 
                     <button
                       onClick={() => {
-                        onQuickSwitchModel(null, null);
+                        if (modelTab === "agy") {
+                          onQuickSwitchModel("agy-cli", null);
+                        } else {
+                          onQuickSwitchModel(null, null);
+                        }
                         setShowModelMenu(false);
                       }}
                       className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs"
                       style={{ color: "var(--text-primary)" }}
                     >
-                      <span>Global Default</span>
-                      {!bot.providerId && <Check className="h-3.5 w-3.5" />}
+                      <span>
+                        {modelTab === "agy" ? "AGY Default Model" : "Inherit Global Default"}
+                      </span>
+                      {((modelTab === "agy" && bot.providerId === "agy-cli" && !bot.model) ||
+                        (modelTab === "api" && !bot.providerId)) && (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
                     </button>
 
                     <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
 
-                    <div className="max-h-60 overflow-y-auto space-y-1">
-                      {providers
-                        .filter((p) => p.enabled)
-                        .map((p) => {
-                          const q = modelSearch.trim().toLowerCase();
-                          const candidates = (
-                            p.models.length > 0 ? p.models : [p.defaultModel]
-                          )
-                            .filter(Boolean)
-                            .filter(
-                              (m) =>
+                    {modelTab === "agy" ? (
+                      <div className="max-h-60 overflow-y-auto space-y-0.5">
+                        {!agyStatus?.installed ? (
+                          <div className="px-2.5 py-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                            {agyStatus?.error || "agy CLI not detected. Configure path in Settings."}
+                          </div>
+                        ) : (
+                          agyStatus.models
+                            .filter((m) => {
+                              const q = modelSearch.trim().toLowerCase();
+                              return (
                                 !q ||
-                                m.toLowerCase().includes(q) ||
-                                p.name.toLowerCase().includes(q)
-                            );
-                          if (candidates.length === 0) return null;
-                          return (
-                            <div key={p.id} className="px-1">
-                              <div
-                                className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                {p.name}
+                                m.id.toLowerCase().includes(q) ||
+                                m.label.toLowerCase().includes(q)
+                              );
+                            })
+                            .map((m) => {
+                              const active = bot.providerId === "agy-cli" && bot.model === m.id;
+                              return (
+                                <button
+                                  key={m.id}
+                                  onClick={() => {
+                                    onQuickSwitchModel("agy-cli", m.id);
+                                    setShowModelMenu(false);
+                                  }}
+                                  className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  <div className="min-w-0 pr-2">
+                                    <div className="truncate font-medium text-[11.5px]">
+                                      {m.label}
+                                    </div>
+                                    <div className="truncate font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                                      {m.id}
+                                    </div>
+                                  </div>
+                                  {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                </button>
+                              );
+                            })
+                        )}
+                      </div>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-1">
+                        {providers
+                          .filter((p) => p.enabled)
+                          .map((p) => {
+                            const q = modelSearch.trim().toLowerCase();
+                            const candidates = (
+                              p.models.length > 0 ? p.models : [p.defaultModel]
+                            )
+                              .filter(Boolean)
+                              .filter(
+                                (m) =>
+                                  !q ||
+                                  m.toLowerCase().includes(q) ||
+                                  p.name.toLowerCase().includes(q)
+                              );
+                            if (candidates.length === 0) return null;
+                            return (
+                              <div key={p.id} className="px-1">
+                                <div
+                                  className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {p.name}
+                                </div>
+                                {candidates.map((m) => {
+                                  const active =
+                                    bot.providerId === p.id && bot.model === m;
+                                  return (
+                                    <button
+                                      key={`${p.id}-${m}`}
+                                      onClick={() => {
+                                        onQuickSwitchModel(p.id, m);
+                                        setShowModelMenu(false);
+                                      }}
+                                      className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
+                                      style={{ color: "var(--text-primary)" }}
+                                    >
+                                      <span className="truncate font-mono text-[11px]">
+                                        {m}
+                                      </span>
+                                      {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                    </button>
+                                  );
+                                })}
                               </div>
-                              {candidates.map((m) => {
-                                const active =
-                                  bot.providerId === p.id && bot.model === m;
-                                return (
-                                  <button
-                                    key={`${p.id}-${m}`}
-                                    onClick={() => {
-                                      onQuickSwitchModel(p.id, m);
-                                      setShowModelMenu(false);
-                                    }}
-                                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
-                                    style={{ color: "var(--text-primary)" }}
-                                  >
-                                    <span className="truncate font-mono text-[11px]">
-                                      {m}
-                                    </span>
-                                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          );
-                        })}
-                    </div>
+                            );
+                          })}
+                      </div>
+                    )}
 
                     <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
                     <button
                       onClick={() => {
                         setShowModelMenu(false);
-                        onOpenProviders();
+                        if (modelTab === "agy") onOpenSettings();
+                        else onOpenProviders();
                       }}
                       className="btn-ghost w-full rounded-lg px-2.5 py-1.5 text-left text-[11.5px]"
                     >
-                      Manage API Providers...
+                      {modelTab === "agy" ? "AGY CLI Settings..." : "Manage API Providers..."}
                     </button>
                   </div>
                 )}
