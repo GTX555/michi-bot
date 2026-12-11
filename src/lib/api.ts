@@ -1,18 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgyCliStatus,
+  AgyUsageReport,
   AppSettings,
+  AttachmentUpload,
   BootstrapState,
   Bot,
   BotMemory,
   BotTemplate,
+  BotTodo,
   ChatMessage,
   ConnectionTestResult,
   PendingApproval,
   ProviderConfig,
   Routine,
   RoutineRun,
+  SessionMetrics,
   SidebarSection,
+  TeamEvent,
+  TodoInput,
   ToolExecutionRecord,
   UpdateInfo,
   WorkspaceFileEntry,
@@ -66,8 +72,11 @@ export const api = {
     invoke<Bot>("import_bot_template", { template, sectionId }),
 
   getMessages: (botId: string) => invoke<ChatMessage[]>("get_messages", { botId }),
-  sendMessage: (botId: string, content: string) =>
-    invoke<ChatMessage>("send_message", { botId, content }),
+  sendMessage: (
+    botId: string,
+    content: string,
+    attachments?: AttachmentUpload[]
+  ) => invoke<ChatMessage>("send_message", { botId, content, attachments }),
   stopBotRun: (botId: string) => invoke<void>("stop_bot_run", { botId }),
   clearMessages: (botId: string) => invoke<void>("clear_messages", { botId }),
 
@@ -128,4 +137,14 @@ export const api = {
 
   checkAgyCli: () => invoke<AgyCliStatus>("check_agy_cli"),
   listBots: () => invoke<Bot[]>("list_bots"),
+
+  getTodos: (botId: string) => invoke<BotTodo[]>("get_todos", { botId }),
+  getAllTodos: () => invoke<BotTodo[]>("get_all_todos"),
+  saveTodos: (botId: string, todos: TodoInput[]) =>
+    invoke<BotTodo[]>("save_todos", { botId, todos }),
+  clearTodos: (botId: string) => invoke<void>("clear_todos", { botId }),
+
+  getTeamEvents: () => invoke<TeamEvent[]>("get_team_events"),
+  getSessionMetrics: () => invoke<SessionMetrics>("get_session_metrics"),
+  getAgyUsage: () => invoke<AgyUsageReport>("get_agy_usage"),
 };

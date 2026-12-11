@@ -1,6 +1,6 @@
 [package]
 name = "michi-bot"
-version = "0.3.0"
+version = "0.4.0"
 description = "Lightweight Grok Bot-inspired Windows AI teammate workspace supporting any LLM API"
 authors = ["Luis Hauser"]
 license = "MIT"
@@ -27,6 +27,7 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 cron = "0.15"
 sha2 = "0.11"
+base64 = "0.22"
 
 [profile.release]
 panic = "abort"

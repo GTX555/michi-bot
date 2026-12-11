@@ -6,8 +6,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
 use crate::models::{
-    AppSettings, Bot, BotMemory, BotTemplate, ChatMessage, CreateBotInput, ProviderConfig,
-    Routine, RoutineRun, SaveRoutineInput, SidebarSection, ToolExecutionRecord, UpdateBotInput,
+    AppSettings, Bot, BotMemory, BotTemplate, BotTodo, ChatMessage, CreateBotInput, ProviderConfig,
+    Routine, RoutineRun, SaveRoutineInput, SidebarSection, TeamEvent, TodoInput,
+    ToolExecutionRecord, UpdateBotInput,
 };
 
 pub fn now_iso() -> String {
@@ -27,6 +28,7 @@ pub fn init_db(app_data_dir: &Path) -> Result<Connection, String> {
     seed_if_empty(&conn, &workspaces_root)?;
     migrate_v2_remove_presets(&conn)?;
     migrate_v3_agy_and_team(&conn)?;
+    migrate_v4_attachments_todos_metrics(&conn)?;
 
     Ok(conn)
 }
@@ -91,9 +93,41 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
             routine_id TEXT,
             sender_bot_id TEXT,
             sender_bot_name TEXT,
+            attachments_json TEXT,
+            model_used TEXT,
+            provider_used TEXT,
+            input_tokens INTEGER,
+            output_tokens INTEGER,
+            tokens_per_sec REAL,
+            cost_usd REAL,
             FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_messages_bot_created ON messages(bot_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS bot_todos (
+            id TEXT PRIMARY KEY,
+            bot_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_bot_todos_bot ON bot_todos(bot_id, sort_order);
+
+        CREATE TABLE IF NOT EXISTS team_events (
+            id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            from_bot_id TEXT NOT NULL,
+            from_bot_name TEXT NOT NULL,
+            to_bot_id TEXT,
+            to_bot_name TEXT,
+            summary TEXT NOT NULL,
+            status TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_team_events_created ON team_events(created_at);
 
         CREATE TABLE IF NOT EXISTS tool_executions (
             id TEXT PRIMARY KEY,
@@ -435,6 +469,57 @@ pub fn migrate_v3_agy_and_team(conn: &Connection) -> Result<(), String> {
         }
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('migrated_v3_team_tools', '1')
+             ON CONFLICT(key) DO UPDATE SET value = '1'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
+pub fn migrate_v4_attachments_todos_metrics(conn: &Connection) -> Result<(), String> {
+    let msg_cols = [
+        ("attachments_json", "TEXT"),
+        ("model_used", "TEXT"),
+        ("provider_used", "TEXT"),
+        ("input_tokens", "INTEGER"),
+        ("output_tokens", "INTEGER"),
+        ("tokens_per_sec", "REAL"),
+        ("cost_usd", "REAL"),
+    ];
+    for (col, ty) in msg_cols {
+        if !has_column(conn, "messages", col) {
+            let sql = format!("ALTER TABLE messages ADD COLUMN {col} {ty}");
+            conn.execute(&sql, [])
+                .map_err(|e| format!("Failed adding messages.{col}: {e}"))?;
+        }
+    }
+
+    let done: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'migrated_v4_todos'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+
+    if done.is_none() {
+        let bots = list_bots(conn)?;
+        for b in bots {
+            let mut tools = b.enabled_tools;
+            if !tools.iter().any(|x| x == "update_todos") {
+                tools.push("update_todos".to_string());
+                let json = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".into());
+                let _ = conn.execute(
+                    "UPDATE bots SET enabled_tools_json = ?1 WHERE id = ?2",
+                    params![json, b.id],
+                );
+            }
+        }
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('migrated_v4_todos', '1')
              ON CONFLICT(key) DO UPDATE SET value = '1'",
             [],
         )
@@ -800,6 +885,7 @@ pub fn create_bot(
             "create_bot".into(),
             "message_bot".into(),
             "read_bot_chat".into(),
+            "update_todos".into(),
         ]
     });
     let tools_json = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".into());
@@ -966,7 +1052,9 @@ pub fn list_messages(
 ) -> Result<Vec<ChatMessage>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id, sender_bot_id, sender_bot_name
+            "SELECT id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id,
+                    sender_bot_id, sender_bot_name, attachments_json, model_used, provider_used,
+                    input_tokens, output_tokens, tokens_per_sec, cost_usd
              FROM messages WHERE bot_id = ?1 ORDER BY created_at DESC LIMIT ?2",
         )
         .map_err(|e| e.to_string())?;
@@ -983,6 +1071,13 @@ pub fn list_messages(
                 routine_id: row.get(7)?,
                 sender_bot_id: row.get(8)?,
                 sender_bot_name: row.get(9)?,
+                attachments_json: row.get(10)?,
+                model_used: row.get(11)?,
+                provider_used: row.get(12)?,
+                input_tokens: row.get::<_, Option<i64>>(13)?.map(|v| v.max(0) as u64),
+                output_tokens: row.get::<_, Option<i64>>(14)?.map(|v| v.max(0) as u64),
+                tokens_per_sec: row.get(15)?,
+                cost_usd: row.get(16)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -996,8 +1091,11 @@ pub fn list_messages(
 
 pub fn insert_message(conn: &Connection, msg: &ChatMessage) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO messages (id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id, sender_bot_id, sender_bot_name)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO messages (
+            id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id,
+            sender_bot_id, sender_bot_name, attachments_json, model_used, provider_used,
+            input_tokens, output_tokens, tokens_per_sec, cost_usd
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             msg.id,
             msg.bot_id,
@@ -1008,11 +1106,181 @@ pub fn insert_message(conn: &Connection, msg: &ChatMessage) -> Result<(), String
             msg.created_at,
             msg.routine_id,
             msg.sender_bot_id,
-            msg.sender_bot_name
+            msg.sender_bot_name,
+            msg.attachments_json,
+            msg.model_used,
+            msg.provider_used,
+            msg.input_tokens.map(|v| v as i64),
+            msg.output_tokens.map(|v| v as i64),
+            msg.tokens_per_sec,
+            msg.cost_usd
         ],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn list_todos(conn: &Connection, bot_id: &str) -> Result<Vec<BotTodo>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, bot_id, title, status, sort_order, updated_at
+             FROM bot_todos WHERE bot_id = ?1 ORDER BY sort_order ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![bot_id], |row| {
+            Ok(BotTodo {
+                id: row.get(0)?,
+                bot_id: row.get(1)?,
+                title: row.get(2)?,
+                status: row.get(3)?,
+                sort_order: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+pub fn list_all_todos(conn: &Connection) -> Result<Vec<BotTodo>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, bot_id, title, status, sort_order, updated_at
+             FROM bot_todos ORDER BY bot_id ASC, sort_order ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(BotTodo {
+                id: row.get(0)?,
+                bot_id: row.get(1)?,
+                title: row.get(2)?,
+                status: row.get(3)?,
+                sort_order: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+pub fn replace_todos(
+    conn: &Connection,
+    bot_id: &str,
+    items: &[TodoInput],
+) -> Result<Vec<BotTodo>, String> {
+    conn.execute("DELETE FROM bot_todos WHERE bot_id = ?1", params![bot_id])
+        .map_err(|e| e.to_string())?;
+    let now = now_iso();
+    for (idx, item) in items.iter().enumerate() {
+        let title = item.title.trim();
+        if title.is_empty() {
+            continue;
+        }
+        let status = match item.status.trim().to_lowercase().as_str() {
+            "in_progress" | "in-progress" | "active" => "in_progress",
+            "done" | "completed" => "done",
+            "failed" | "error" => "failed",
+            _ => "pending",
+        };
+        conn.execute(
+            "INSERT INTO bot_todos (id, bot_id, title, status, sort_order, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                Uuid::new_v4().to_string(),
+                bot_id,
+                title,
+                status,
+                idx as i32,
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    list_todos(conn, bot_id)
+}
+
+pub fn clear_todos(conn: &Connection, bot_id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM bot_todos WHERE bot_id = ?1", params![bot_id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn insert_team_event(conn: &Connection, ev: &TeamEvent) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO team_events (
+            id, event_type, from_bot_id, from_bot_name, to_bot_id, to_bot_name,
+            summary, status, duration_ms, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            ev.id,
+            ev.event_type,
+            ev.from_bot_id,
+            ev.from_bot_name,
+            ev.to_bot_id,
+            ev.to_bot_name,
+            ev.summary,
+            ev.status,
+            ev.duration_ms,
+            ev.created_at
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn update_team_event(
+    conn: &Connection,
+    id: &str,
+    status: &str,
+    summary: &str,
+    duration_ms: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE team_events SET status = ?1, summary = ?2, duration_ms = ?3 WHERE id = ?4",
+        params![status, summary, duration_ms, id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn list_team_events(conn: &Connection, limit: i64) -> Result<Vec<TeamEvent>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, event_type, from_bot_id, from_bot_name, to_bot_id, to_bot_name,
+                    summary, status, duration_ms, created_at
+             FROM team_events ORDER BY created_at DESC LIMIT ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![limit], |row| {
+            Ok(TeamEvent {
+                id: row.get(0)?,
+                event_type: row.get(1)?,
+                from_bot_id: row.get(2)?,
+                from_bot_name: row.get(3)?,
+                to_bot_id: row.get(4)?,
+                to_bot_name: row.get(5)?,
+                summary: row.get(6)?,
+                status: row.get(7)?,
+                duration_ms: row.get(8)?,
+                created_at: row.get(9)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
 }
 
 pub fn clear_messages(conn: &Connection, bot_id: &str) -> Result<(), String> {
@@ -1401,6 +1669,8 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("michi_test_{}", Uuid::new_v4()));
         seed_if_empty(&conn, &tmp).unwrap();
         migrate_v2_remove_presets(&conn).unwrap();
+        migrate_v3_agy_and_team(&conn).unwrap();
+        migrate_v4_attachments_todos_metrics(&conn).unwrap();
 
         let bots = list_bots(&conn).unwrap();
         assert!(bots.is_empty());

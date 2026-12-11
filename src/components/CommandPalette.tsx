@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Search, Plus, Clock, Cpu, Settings, Terminal } from "lucide-react";
+import { Search, Plus, Clock, Cpu, Settings, Terminal, Network } from "lucide-react";
 import type { Bot, MainView } from "../types";
 import { BotAvatar } from "../lib/avatars";
 
@@ -61,6 +61,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <Terminal className="h-4 w-4" />,
         action: () => {
           onToggleComputer();
+          onClose();
+        },
+      },
+      {
+        id: "cmd-overview",
+        label: "Open Agents Overview",
+        sub: "Swarm topology, inter-agent messages, and bot goals",
+        icon: <Network className="h-4 w-4" />,
+        action: () => {
+          onSelectView("overview");
           onClose();
         },
       },

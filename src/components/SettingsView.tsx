@@ -145,7 +145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 App Updates
               </div>
               <div className="mt-0.5 font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
-                Installed: v{updateInfo?.currentVersion || "0.2.0"} · {draft.updateRepo}
+                Installed: v{updateInfo?.currentVersion || "0.4.0"} · {draft.updateRepo}
               </div>
             </div>
 
@@ -655,7 +655,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {draft.workspacesRoot}
           </div>
           <p className="pt-1" style={{ color: "var(--text-muted)" }}>
-            Michi Bot v{updateInfo?.currentVersion || "0.3.0"} · Native Rust + WebView2 · MIT License
+            Michi Bot v{updateInfo?.currentVersion || "0.4.0"} · Native Rust + WebView2 · MIT License
           </p>
         </div>
       </div>

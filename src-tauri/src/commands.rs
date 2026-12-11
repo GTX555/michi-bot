@@ -8,9 +8,10 @@ use crate::agy;
 use crate::db;
 use crate::llm;
 use crate::models::{
-    AgyCliStatus, AppSettings, ApprovalDecision, BootstrapState, Bot, BotMemory, BotTemplate,
-    ChatMessage, ConnectionTestResult, CreateBotInput, PendingApproval, ProviderConfig, Routine,
-    RoutineRun, SaveRoutineInput, SidebarSection, ToolExecutionRecord, UpdateBotInput, UpdateInfo,
+    AgyCliStatus, AgyUsageReport, AppSettings, ApprovalDecision, AttachmentUpload, BootstrapState,
+    Bot, BotMemory, BotTemplate, BotTodo, ChatMessage, ConnectionTestResult, CreateBotInput,
+    PendingApproval, ProviderConfig, Routine, RoutineRun, SaveRoutineInput, SessionMetrics,
+    SidebarSection, TeamEvent, TodoInput, ToolExecutionRecord, UpdateBotInput, UpdateInfo,
     WorkspaceFileEntry,
 };
 use crate::scheduler;
@@ -30,6 +31,11 @@ pub fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState,
         .lock()
         .map(|m| m.values().map(|e| e.info.clone()).collect())
         .unwrap_or_default();
+    let session_metrics = state
+        .session_metrics
+        .lock()
+        .map(|m| m.clone())
+        .unwrap_or_default();
 
     Ok(BootstrapState {
         settings,
@@ -37,6 +43,7 @@ pub fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState,
         sections,
         bots,
         pending_approvals,
+        session_metrics,
     })
 }
 
@@ -113,11 +120,13 @@ pub async fn send_message(
     state: State<'_, AppState>,
     bot_id: String,
     content: String,
+    attachments: Option<Vec<AttachmentUpload>>,
 ) -> Result<ChatMessage, String> {
-    if content.trim().is_empty() {
+    let atts = attachments.unwrap_or_default();
+    if content.trim().is_empty() && atts.is_empty() {
         return Err("Message cannot be empty".into());
     }
-    agent::run_bot_turn(app, &state, bot_id, content, None).await
+    agent::run_bot_turn_with_attachments(app, &state, bot_id, content, atts).await
 }
 
 #[tauri::command]
@@ -413,4 +422,75 @@ pub async fn check_agy_cli(state: State<'_, AppState>) -> Result<AgyCliStatus, S
 pub fn list_bots(state: State<'_, AppState>) -> Result<Vec<Bot>, String> {
     let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
     db::list_bots(&conn)
+}
+
+#[tauri::command]
+pub fn get_todos(state: State<'_, AppState>, bot_id: String) -> Result<Vec<BotTodo>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_todos(&conn, &bot_id)
+}
+
+#[tauri::command]
+pub fn get_all_todos(state: State<'_, AppState>) -> Result<Vec<BotTodo>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_all_todos(&conn)
+}
+
+#[tauri::command]
+pub fn save_todos(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bot_id: String,
+    todos: Vec<TodoInput>,
+) -> Result<Vec<BotTodo>, String> {
+    let updated = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        db::replace_todos(&conn, &bot_id, &todos)?
+    };
+    let _ = app.emit(
+        "bot:todos_updated",
+        serde_json::json!({ "botId": bot_id, "todos": updated }),
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn clear_todos(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bot_id: String,
+) -> Result<(), String> {
+    {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        db::clear_todos(&conn, &bot_id)?;
+    }
+    let _ = app.emit(
+        "bot:todos_updated",
+        serde_json::json!({ "botId": bot_id, "todos": [] }),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_team_events(state: State<'_, AppState>) -> Result<Vec<TeamEvent>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_team_events(&conn, 100)
+}
+
+#[tauri::command]
+pub fn get_session_metrics(state: State<'_, AppState>) -> Result<SessionMetrics, String> {
+    let metrics = state
+        .session_metrics
+        .lock()
+        .map_err(|_| "Metrics lock error".to_string())?;
+    Ok(metrics.clone())
+}
+
+#[tauri::command]
+pub async fn get_agy_usage(state: State<'_, AppState>) -> Result<AgyUsageReport, String> {
+    let binary = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        db::get_settings(&conn, &state.app_data_dir)?.agy_binary_path
+    };
+    Ok(agy::fetch_agy_usage(&binary).await)
 }

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
@@ -12,7 +12,10 @@ use uuid::Uuid;
 
 use crate::agent::InlineToolTrace;
 use crate::db;
-use crate::models::{AgyCliStatus, AgyModelInfo, ToolExecutionRecord};
+use crate::models::{
+    AgyCliStatus, AgyModelInfo, AgyUsageBucket, AgyUsageGroup, AgyUsageReport,
+    ToolExecutionRecord,
+};
 use crate::state::AppState;
 
 #[cfg(target_os = "windows")]
@@ -176,6 +179,8 @@ pub enum AgyStreamEvent {
         response: String,
         error: Option<String>,
         denied_actions: Vec<String>,
+        input_tokens: u64,
+        output_tokens: u64,
     },
 }
 
@@ -309,12 +314,23 @@ pub fn parse_agy_ndjson_line(line: &str) -> Option<AgyStreamEvent> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let usage = res.get("usage");
+            let input_tokens = usage
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = usage
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
             Some(AgyStreamEvent::Result {
                 conversation_id: conv_id,
                 status,
                 response,
                 error,
                 denied_actions,
+                input_tokens,
+                output_tokens,
             })
         }
         _ => None,
@@ -356,6 +372,9 @@ pub struct AgyTurnOutcome {
     pub reasoning: String,
     pub conversation_id: Option<String>,
     pub traces: Vec<InlineToolTrace>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub tokens_per_sec: f64,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -450,6 +469,10 @@ pub async fn run_agy_prompt(
     let mut traces: Vec<InlineToolTrace> = Vec::new();
     let mut denied_actions: Vec<String> = Vec::new();
     let mut result_error: Option<String> = None;
+    let mut result_input_tokens: u64 = 0;
+    let mut result_output_tokens: u64 = 0;
+    let mut first_token_at: Option<Instant> = None;
+    let mut last_metric_emit = Instant::now();
 
     loop {
         tokio::select! {
@@ -470,6 +493,9 @@ pub async fn run_agy_prompt(
                                     }
                                 }
                                 AgyStreamEvent::TextDelta(tok) => {
+                                    if first_token_at.is_none() {
+                                        first_token_at = Some(Instant::now());
+                                    }
                                     streamed_text.push_str(&tok);
                                     if emit_tokens {
                                         let _ = app.emit(
@@ -480,6 +506,21 @@ pub async fn run_agy_prompt(
                                                 "token": tok
                                             }),
                                         );
+                                        if last_metric_emit.elapsed() >= Duration::from_millis(250) {
+                                            last_metric_emit = Instant::now();
+                                            let elapsed = first_token_at
+                                                .map(|t| t.elapsed().as_secs_f64().max(0.05))
+                                                .unwrap_or(0.5);
+                                            let approx_tok = (streamed_text.len() as f64 / 4.0).max(1.0);
+                                            let _ = app.emit(
+                                                "chat:metrics",
+                                                json!({
+                                                    "botId": bot_id,
+                                                    "tokensPerSec": approx_tok / elapsed,
+                                                    "outputTokens": approx_tok.round() as u64,
+                                                }),
+                                            );
+                                        }
                                     }
                                 }
                                 AgyStreamEvent::ThinkingDelta(tok) => {
@@ -559,6 +600,8 @@ pub async fn run_agy_prompt(
                                     response,
                                     error,
                                     denied_actions: denied,
+                                    input_tokens,
+                                    output_tokens,
                                 } => {
                                     if conversation_id.is_some() {
                                         detected_conv_id = conversation_id;
@@ -570,6 +613,8 @@ pub async fn run_agy_prompt(
                                         result_error = error.or_else(|| Some(format!("AGY CLI returned status {status}")));
                                     }
                                     denied_actions = denied;
+                                    result_input_tokens = input_tokens;
+                                    result_output_tokens = output_tokens;
                                 }
                             }
                         }
@@ -614,12 +659,154 @@ pub async fn run_agy_prompt(
         return Err(msg);
     }
 
+    let elapsed_secs = first_token_at
+        .map(|t| t.elapsed().as_secs_f64().max(0.05))
+        .unwrap_or(1.0);
+    let final_out_tokens = if result_output_tokens > 0 {
+        result_output_tokens
+    } else {
+        (content.len() as u64 / 4).max(1)
+    };
+    let tokens_per_sec = if first_token_at.is_some() {
+        final_out_tokens as f64 / elapsed_secs
+    } else {
+        0.0
+    };
+
     Ok(AgyTurnOutcome {
         content,
         reasoning: reasoning_text,
         conversation_id: detected_conv_id,
         traces,
+        input_tokens: result_input_tokens,
+        output_tokens: final_out_tokens,
+        tokens_per_sec,
     })
+}
+
+pub fn parse_agy_usage_json(raw: &str) -> Result<AgyUsageReport, String> {
+    let val: Value =
+        serde_json::from_str(raw).map_err(|e| format!("Invalid AGY usage JSON: {e}"))?;
+
+    let mut groups = Vec::new();
+    if let Some(arr) = val
+        .get("command")
+        .and_then(|c| c.get("data"))
+        .and_then(|d| d.get("groups"))
+        .and_then(|g| g.as_array())
+    {
+        for g in arr {
+            let name = g
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Models")
+                .to_string();
+            let description = g
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut buckets = Vec::new();
+            if let Some(b_arr) = g.get("buckets").and_then(|b| b.as_array()) {
+                for b in b_arr {
+                    let frac = b
+                        .get("remaining_fraction")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0);
+                    buckets.push(AgyUsageBucket {
+                        id: b
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        name: b
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        window: b
+                            .get("window")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        remaining_percent: (frac * 1000.0).round() / 10.0,
+                        reset_time: b
+                            .get("reset_time")
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                        description: b
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                    });
+                }
+            }
+            groups.push(AgyUsageGroup {
+                name,
+                description,
+                buckets,
+            });
+        }
+    }
+
+    Ok(AgyUsageReport {
+        available: !groups.is_empty(),
+        groups,
+        fetched_at: db::now_iso(),
+        error: None,
+    })
+}
+
+pub async fn fetch_agy_usage(configured_path: &str) -> AgyUsageReport {
+    let bin = resolve_agy_binary(configured_path);
+    let mut cmd = Command::new(&bin);
+    cmd.args(["usage", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            match parse_agy_usage_json(&stdout) {
+                Ok(report) => report,
+                Err(err) => AgyUsageReport {
+                    available: false,
+                    groups: Vec::new(),
+                    fetched_at: db::now_iso(),
+                    error: Some(err),
+                },
+            }
+        }
+        Ok(Ok(out)) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            AgyUsageReport {
+                available: false,
+                groups: Vec::new(),
+                fetched_at: db::now_iso(),
+                error: Some(if err.is_empty() {
+                    format!("agy usage exited with {}", out.status)
+                } else {
+                    err
+                }),
+            }
+        }
+        Ok(Err(e)) => AgyUsageReport {
+            available: false,
+            groups: Vec::new(),
+            fetched_at: db::now_iso(),
+            error: Some(format!("Failed running agy usage: {e}")),
+        },
+        Err(_) => AgyUsageReport {
+            available: false,
+            groups: Vec::new(),
+            fetched_at: db::now_iso(),
+            error: Some("Timed out fetching agy usage".into()),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -665,5 +852,15 @@ mod tests {
         assert_eq!(actions[0]["tool"], "message_bot");
         assert!(!clean.contains("michi-action"));
         assert!(clean.contains("Let me ask Scout first."));
+    }
+
+    #[test]
+    fn parses_agy_usage_json_payload() {
+        let sample = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","description":"Gemini 4","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.9397,"reset_time":"2026-12-13T15:34:19Z"}]}]}}}"#;
+        let report = parse_agy_usage_json(sample).unwrap();
+        assert!(report.available);
+        assert_eq!(report.groups.len(), 1);
+        assert_eq!(report.groups[0].name, "Gemini Models");
+        assert!((report.groups[0].buckets[0].remaining_percent - 94.0).abs() < 0.2);
     }
 }

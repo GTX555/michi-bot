@@ -18,6 +18,12 @@ pub struct LlmToolCall {
 }
 
 #[derive(Debug, Clone)]
+pub struct LlmAttachment {
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct LlmMessage {
     /// "user" | "assistant" | "tool"
     pub role: String,
@@ -25,6 +31,7 @@ pub struct LlmMessage {
     pub tool_calls: Vec<LlmToolCall>,
     pub tool_call_id: Option<String>,
     pub tool_name: Option<String>,
+    pub attachments: Vec<LlmAttachment>,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +46,7 @@ pub enum LlmStreamEvent {
     Token(String),
     Reasoning(String),
     ToolCall(LlmToolCall),
+    Usage { input_tokens: u64, output_tokens: u64 },
     Done,
 }
 

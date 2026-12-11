@@ -6,7 +6,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 use tokio::sync::{oneshot, watch};
 
-use crate::models::{ApprovalDecision, PendingApproval};
+use crate::models::{ApprovalDecision, PendingApproval, SessionMetrics};
 
 pub struct PendingApprovalEntry {
     pub info: PendingApproval,
@@ -20,6 +20,7 @@ pub struct AppState {
     pub active_runs: Mutex<HashMap<String, watch::Sender<bool>>>,
     pub pending_approvals: Mutex<HashMap<String, PendingApprovalEntry>>,
     pub session_approved_tools: Mutex<HashSet<(String, String)>>,
+    pub session_metrics: Mutex<SessionMetrics>,
 }
 
 impl AppState {
@@ -37,6 +38,7 @@ impl AppState {
             active_runs: Mutex::new(HashMap::new()),
             pending_approvals: Mutex::new(HashMap::new()),
             session_approved_tools: Mutex::new(HashSet::new()),
+            session_metrics: Mutex::new(SessionMetrics::default()),
         }
     }
 }

@@ -1,15 +1,16 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
+use uuid::Uuid;
 
 use crate::agent::{self, DelegationContext};
 use crate::db;
 use crate::llm::LlmToolSpec;
-use crate::models::{CreateBotInput, WorkspaceFileEntry};
+use crate::models::{CreateBotInput, TeamEvent, TodoInput, WorkspaceFileEntry};
 use crate::state::AppState;
 
 const MAX_READ_BYTES: usize = 64 * 1024;
@@ -73,6 +74,14 @@ pub fn summarize_tool_call(tool_name: &str, args: &Value) -> String {
         "read_bot_chat" => {
             let target = args.get("bot").and_then(|v| v.as_str()).unwrap_or("bot");
             format!("Read chat of `{target}`")
+        }
+        "update_todos" => {
+            let n = args
+                .get("todos")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            format!("Update To-Do plan ({n} goals)")
         }
         _ => format!("Run `{tool_name}`"),
     }
@@ -287,6 +296,28 @@ pub fn get_tool_specs(enabled_tools: &[String]) -> Vec<LlmToolSpec> {
                     }
                 },
                 "required": ["bot"]
+            }),
+        },
+        LlmToolSpec {
+            name: "update_todos".into(),
+            description: "Design and update this bot's visible To-Do goal list before and while executing multi-step tasks.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "todos": {
+                        "type": "array",
+                        "description": "Ordered list of goal items.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string", "description": "Short goal title." },
+                                "status": { "type": "string", "description": "pending | in_progress | done | failed" }
+                            },
+                            "required": ["title", "status"]
+                        }
+                    }
+                },
+                "required": ["todos"]
             }),
         },
     ];
@@ -671,8 +702,11 @@ pub async fn execute_tool(
                 .filter(|s| !s.is_empty())
                 .map(String::from);
 
-            let created = {
+            let (caller_name, created) = {
                 let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                let caller_name = db::get_bot(&conn, bot_id)?
+                    .map(|b| b.name)
+                    .unwrap_or_else(|| "Bot".into());
                 if let Some(existing) = db::find_bot_by_name_or_id(&conn, name)? {
                     return Err(format!(
                         "A bot named '{}' already exists (id: {})",
@@ -685,7 +719,7 @@ pub async fn execute_tool(
                     .map(|s| s.id.clone())
                     .unwrap_or_else(|| "sec-bots".into());
 
-                db::create_bot(
+                let created = db::create_bot(
                     &conn,
                     &state.app_data_dir,
                     CreateBotInput {
@@ -702,9 +736,25 @@ pub async fn execute_tool(
                         approval_mode: None,
                         enabled_tools: None,
                     },
-                )?
+                )?;
+                let ev = TeamEvent {
+                    id: Uuid::new_v4().to_string(),
+                    event_type: "spawn".into(),
+                    from_bot_id: bot_id.to_string(),
+                    from_bot_name: caller_name.clone(),
+                    to_bot_id: Some(created.id.clone()),
+                    to_bot_name: Some(created.name.clone()),
+                    summary: format!("Spawned {} ({})", created.name, created.role),
+                    status: "completed".into(),
+                    duration_ms: 0,
+                    created_at: db::now_iso(),
+                };
+                let _ = db::insert_team_event(&conn, &ev);
+                let _ = app.emit("team:event", &ev);
+                (caller_name, created)
             };
 
+            let _ = caller_name;
             let _ = app.emit("bots:updated", json!({ "botId": created.id }));
             Ok(format!(
                 "Created bot '{}' (id: {}, role: {}, workspace: {})",
@@ -739,8 +789,27 @@ pub async fn execute_tool(
                 return Err("A bot cannot message itself".into());
             }
 
+            let ev_id = Uuid::new_v4().to_string();
+            let ev = TeamEvent {
+                id: ev_id.clone(),
+                event_type: "message".into(),
+                from_bot_id: bot_id.to_string(),
+                from_bot_name: caller_name.clone(),
+                to_bot_id: Some(target_bot.id.clone()),
+                to_bot_name: Some(target_bot.name.clone()),
+                summary: truncate_chars(message_text, 140),
+                status: "active".into(),
+                duration_ms: 0,
+                created_at: db::now_iso(),
+            };
+            if let Ok(conn) = state.db.lock() {
+                let _ = db::insert_team_event(&conn, &ev);
+            }
+            let _ = app.emit("team:event", &ev);
+            let started = Instant::now();
+
             let next_ctx = delegation.child(bot_id.to_string(), caller_name);
-            let reply = agent::run_bot_turn_delegated(
+            let res = agent::run_bot_turn_delegated(
                 app.clone(),
                 state,
                 target_bot.id.clone(),
@@ -748,9 +817,43 @@ pub async fn execute_tool(
                 None,
                 next_ctx,
             )
-            .await?;
+            .await;
 
-            Ok(format!("[Reply from {}]:\n{}", target_bot.name, reply.content))
+            let dur = started.elapsed().as_millis() as i64;
+            match res {
+                Ok(reply) => {
+                    let done_ev = TeamEvent {
+                        status: "completed".into(),
+                        duration_ms: dur,
+                        ..ev
+                    };
+                    if let Ok(conn) = state.db.lock() {
+                        let _ = db::update_team_event(
+                            &conn,
+                            &ev_id,
+                            "completed",
+                            &done_ev.summary,
+                            dur,
+                        );
+                    }
+                    let _ = app.emit("team:event", &done_ev);
+                    Ok(format!("[Reply from {}]:\n{}", target_bot.name, reply.content))
+                }
+                Err(err) => {
+                    let err_summary = truncate_chars(&err, 140);
+                    let err_ev = TeamEvent {
+                        status: "error".into(),
+                        summary: err_summary.clone(),
+                        duration_ms: dur,
+                        ..ev
+                    };
+                    if let Ok(conn) = state.db.lock() {
+                        let _ = db::update_team_event(&conn, &ev_id, "error", &err_summary, dur);
+                    }
+                    let _ = app.emit("team:event", &err_ev);
+                    Err(err)
+                }
+            }
         }
         "read_bot_chat" => {
             let target_query = args
@@ -765,13 +868,33 @@ pub async fn execute_tool(
                 .unwrap_or(10)
                 .clamp(1, 30);
 
-            let (target_bot, msgs) = {
+            let (caller_name, target_bot, msgs) = {
                 let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                let caller = db::get_bot(&conn, bot_id)?
+                    .map(|b| b.name)
+                    .unwrap_or_else(|| "Bot".into());
                 let target = db::find_bot_by_name_or_id(&conn, target_query)?
                     .ok_or_else(|| format!("Bot '{target_query}' not found"))?;
                 let msgs = db::list_messages(&conn, &target.id, limit)?;
-                (target, msgs)
+                (caller, target, msgs)
             };
+
+            let ev = TeamEvent {
+                id: Uuid::new_v4().to_string(),
+                event_type: "read".into(),
+                from_bot_id: bot_id.to_string(),
+                from_bot_name: caller_name,
+                to_bot_id: Some(target_bot.id.clone()),
+                to_bot_name: Some(target_bot.name.clone()),
+                summary: format!("Read {} recent message(s) from {}", msgs.len(), target_bot.name),
+                status: "completed".into(),
+                duration_ms: 0,
+                created_at: db::now_iso(),
+            };
+            if let Ok(conn) = state.db.lock() {
+                let _ = db::insert_team_event(&conn, &ev);
+            }
+            let _ = app.emit("team:event", &ev);
 
             if msgs.is_empty() {
                 return Ok(format!("{} has no chat messages yet.", target_bot.name));
@@ -790,6 +913,45 @@ pub async fn execute_tool(
                 })
                 .collect();
             Ok(lines.join("\n\n"))
+        }
+        "update_todos" => {
+            let arr = args
+                .get("todos")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| "Missing 'todos' array argument".to_string())?;
+            let items: Vec<TodoInput> = arr
+                .iter()
+                .filter_map(|item| {
+                    let title = item.get("title").and_then(|t| t.as_str())?.trim().to_string();
+                    if title.is_empty() {
+                        return None;
+                    }
+                    let status = item
+                        .get("status")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("pending")
+                        .to_string();
+                    Some(TodoInput { title, status })
+                })
+                .collect();
+
+            let updated = {
+                let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+                db::replace_todos(&conn, bot_id, &items)?
+            };
+            let _ = app.emit(
+                "bot:todos_updated",
+                json!({ "botId": bot_id, "todos": updated }),
+            );
+            if updated.is_empty() {
+                Ok("Cleared To-Do list.".into())
+            } else {
+                let lines: Vec<String> = updated
+                    .iter()
+                    .map(|t| format!("[{}] {}", t.status, t.title))
+                    .collect();
+                Ok(format!("Updated {} goal(s):\n{}", updated.len(), lines.join("\n")))
+            }
         }
         other => Err(format!("Unknown tool: {other}")),
     }

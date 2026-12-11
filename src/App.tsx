@@ -3,15 +3,20 @@ import { listen } from "@tauri-apps/api/event";
 import { Plus, Cpu } from "lucide-react";
 import type {
   AgyCliStatus,
+  AgyUsageReport,
   AppSettings,
+  AttachmentUpload,
   Bot,
+  BotTodo,
   ChatMessage,
   InlineToolTrace,
   MainView,
   PendingApproval,
   ProviderConfig,
   RightPanelMode,
+  SessionMetrics,
   SidebarSection,
+  TeamEvent,
   ToolExecutionRecord,
   UpdateInfo,
 } from "./types";
@@ -27,6 +32,16 @@ import { RoutinesView } from "./components/RoutinesView";
 import { ProvidersView } from "./components/ProvidersView";
 import { SettingsView } from "./components/SettingsView";
 import { CommandPalette } from "./components/CommandPalette";
+import { AgentOverview } from "./components/AgentOverview";
+import { TelemetryBar } from "./components/TelemetryBar";
+
+const EMPTY_SESSION_METRICS: SessionMetrics = {
+  totalApiCostUsd: 0,
+  totalInputTokens: 0,
+  totalOutputTokens: 0,
+  apiRequests: 0,
+  botContext: {},
+};
 
 function resolveTheme(themePref: string): "dark" | "light" {
   if (themePref === "light") return "light";
@@ -58,13 +73,32 @@ export function App() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [agyStatus, setAgyStatus] = useState<AgyCliStatus | null>(null);
+  const [agyUsage, setAgyUsage] = useState<AgyUsageReport | null>(null);
+  const [todosByBot, setTodosByBot] = useState<Record<string, BotTodo[]>>({});
+  const [teamEvents, setTeamEvents] = useState<TeamEvent[]>([]);
+  const [sessionMetrics, setSessionMetrics] = useState<SessionMetrics>(EMPTY_SESSION_METRICS);
+  const [liveMetricsByBot, setLiveMetricsByBot] = useState<
+    Record<string, { tokensPerSec: number; outputTokens: number }>
+  >({});
+
+  const refreshAgyUsage = useCallback(() => {
+    api
+      .getAgyUsage()
+      .then(setAgyUsage)
+      .catch(() => {});
+  }, []);
 
   const refreshAgyStatus = useCallback(() => {
     api
       .checkAgyCli()
-      .then(setAgyStatus)
+      .then((status) => {
+        setAgyStatus(status);
+        if (status.installed) {
+          refreshAgyUsage();
+        }
+      })
       .catch(() => {});
-  }, []);
+  }, [refreshAgyUsage]);
 
   const loadMessages = useCallback(async (botId: string) => {
     try {
@@ -84,11 +118,31 @@ export function App() {
         setSections(boot.sections);
         setBots(boot.bots);
         setPendingApprovals(boot.pendingApprovals);
+        if (boot.sessionMetrics) {
+          setSessionMetrics(boot.sessionMetrics);
+        }
         const firstId = boot.bots[0]?.id ?? null;
         setActiveBotId(firstId);
         if (firstId) loadMessages(firstId);
       })
       .finally(() => setLoading(false));
+
+    api
+      .getAllTodos()
+      .then((rows) => {
+        const grouped: Record<string, BotTodo[]> = {};
+        for (const item of rows) {
+          if (!grouped[item.botId]) grouped[item.botId] = [];
+          grouped[item.botId].push(item);
+        }
+        setTodosByBot(grouped);
+      })
+      .catch(() => {});
+
+    api
+      .getTeamEvents()
+      .then(setTeamEvents)
+      .catch(() => {});
 
     // Quiet background update & AGY CLI check
     refreshAgyStatus();
@@ -219,11 +273,20 @@ export function App() {
         delete next[msg.botId];
         return next;
       });
+      setLiveMetricsByBot((prev) => {
+        if (!prev[msg.botId]) return prev;
+        const next = { ...prev };
+        delete next[msg.botId];
+        return next;
+      });
       setMessagesByBot((prev) => {
         const list = prev[msg.botId] || [];
         if (list.some((m) => m.id === msg.id)) return prev;
         return { ...prev, [msg.botId]: [...list, msg] };
       });
+      if (msg.providerUsed === "agy-cli") {
+        api.getAgyUsage().then(setAgyUsage).catch(() => {});
+      }
     }).then((u) => unsubs.push(u));
 
     listen<{ botId: string; error: string }>("chat:error", (e) => {
@@ -232,8 +295,39 @@ export function App() {
         delete next[e.payload.botId];
         return next;
       });
+      setLiveMetricsByBot((prev) => {
+        if (!prev[e.payload.botId]) return prev;
+        const next = { ...prev };
+        delete next[e.payload.botId];
+        return next;
+      });
       setErrorBanner(e.payload.error);
     }).then((u) => unsubs.push(u));
+
+    listen<{ botId: string; todos: BotTodo[] }>("bot:todos_updated", (e) => {
+      const { botId, todos } = e.payload;
+      setTodosByBot((prev) => ({ ...prev, [botId]: todos }));
+    }).then((u) => unsubs.push(u));
+
+    listen<TeamEvent>("team:event", (e) => {
+      const ev = e.payload;
+      setTeamEvents((prev) => [ev, ...prev.filter((x) => x.id !== ev.id)].slice(0, 120));
+    }).then((u) => unsubs.push(u));
+
+    listen<SessionMetrics>("session:metrics", (e) => {
+      setSessionMetrics(e.payload);
+    }).then((u) => unsubs.push(u));
+
+    listen<{ botId: string; tokensPerSec: number; outputTokens: number }>(
+      "chat:metrics",
+      (e) => {
+        const { botId, tokensPerSec, outputTokens } = e.payload;
+        setLiveMetricsByBot((prev) => ({
+          ...prev,
+          [botId]: { tokensPerSec, outputTokens },
+        }));
+      }
+    ).then((u) => unsubs.push(u));
 
     listen("app:open_command_palette", () => {
       setShowPalette(true);
@@ -278,7 +372,7 @@ export function App() {
     }
   };
 
-  const handleSendMessage = async (text: string) => {
+  const handleSendMessage = async (text: string, attachments?: AttachmentUpload[]) => {
     if (!activeBot) return;
     setErrorBanner(null);
     setLiveStreams((prev) => ({
@@ -291,7 +385,7 @@ export function App() {
       },
     }));
     try {
-      await api.sendMessage(activeBot.id, text);
+      await api.sendMessage(activeBot.id, text, attachments);
     } catch (err) {
       setLiveStreams((prev) => {
         const next = { ...prev };
@@ -483,6 +577,7 @@ export function App() {
               bot={activeBot}
               bots={bots}
               messages={messagesByBot[activeBot.id] || []}
+              todos={todosByBot[activeBot.id] || []}
               liveStream={liveStreams[activeBot.id] || null}
               pendingApprovals={pendingApprovals}
               providers={providers}
@@ -500,6 +595,10 @@ export function App() {
               onClearChat={async () => {
                 await api.clearMessages(activeBot.id);
                 setMessagesByBot((prev) => ({ ...prev, [activeBot.id]: [] }));
+              }}
+              onClearTodos={async () => {
+                await api.clearTodos(activeBot.id);
+                setTodosByBot((prev) => ({ ...prev, [activeBot.id]: [] }));
               }}
               onResolveApproval={async (id, decision) => {
                 await api.resolveApproval(id, decision);
@@ -519,6 +618,7 @@ export function App() {
             {rightPanel === "computer" && (
               <InspectorPane
                 bot={activeBot}
+                todos={todosByBot[activeBot.id] || []}
                 onClose={() => setRightPanel("none")}
               />
             )}
@@ -544,6 +644,21 @@ export function App() {
               />
             )}
           </>
+        )}
+
+        {activeView === "overview" && (
+          <AgentOverview
+            bots={bots}
+            todosByBot={todosByBot}
+            teamEvents={teamEvents}
+            providers={providers}
+            engineMode={settings.engineMode}
+            onSelectBot={(id) => {
+              setActiveBotId(id);
+              setActiveView("chat");
+            }}
+            onOpenNewBot={() => setShowNewBot(true)}
+          />
         )}
 
         {activeView === "routines" && (
@@ -577,6 +692,16 @@ export function App() {
           />
         )}
       </div>
+
+      <TelemetryBar
+        activeBotId={activeBot?.id ?? null}
+        isStreaming={Boolean(activeBot && liveStreams[activeBot.id])}
+        liveStreamMetrics={activeBot ? liveMetricsByBot[activeBot.id] || null : null}
+        sessionMetrics={sessionMetrics}
+        agyStatus={agyStatus}
+        agyUsage={agyUsage}
+        onRefreshAgyUsage={refreshAgyUsage}
+      />
 
       {showNewBot && (
         <NewBotModal

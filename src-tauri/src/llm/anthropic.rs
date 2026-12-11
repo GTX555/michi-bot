@@ -69,10 +69,37 @@ fn build_anthropic_messages(messages: &[LlmMessage]) -> Vec<Value> {
                 i += 1;
             }
             _ => {
-                out.push(json!({
-                    "role": "user",
-                    "content": msg.content
-                }));
+                if msg.attachments.is_empty() {
+                    out.push(json!({
+                        "role": "user",
+                        "content": msg.content
+                    }));
+                } else {
+                    let mut blocks = Vec::new();
+                    for att in &msg.attachments {
+                        let media_type = if att.mime_type == "image/jpg" {
+                            "image/jpeg".to_string()
+                        } else {
+                            att.mime_type.clone()
+                        };
+                        blocks.push(json!({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": media_type,
+                                "data": att.data_base64
+                            }
+                        }));
+                    }
+                    blocks.push(json!({
+                        "type": "text",
+                        "text": msg.content
+                    }));
+                    out.push(json!({
+                        "role": "user",
+                        "content": blocks
+                    }));
+                }
                 i += 1;
             }
         }
@@ -255,6 +282,35 @@ fn parse_anthropic_event(
                 }
             }
         }
+        "message_start" => {
+            if let Some(in_tok) = val
+                .get("message")
+                .and_then(|m| m.get("usage"))
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|v| v.as_u64())
+            {
+                if in_tok > 0 {
+                    let _ = tx.send(LlmStreamEvent::Usage {
+                        input_tokens: in_tok,
+                        output_tokens: 0,
+                    });
+                }
+            }
+        }
+        "message_delta" => {
+            if let Some(out_tok) = val
+                .get("usage")
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|v| v.as_u64())
+            {
+                if out_tok > 0 {
+                    let _ = tx.send(LlmStreamEvent::Usage {
+                        input_tokens: 0,
+                        output_tokens: out_tok,
+                    });
+                }
+            }
+        }
         "message_stop" => return Ok(Some(true)),
         _ => {}
     }
@@ -328,6 +384,7 @@ mod tests {
                 ],
                 tool_call_id: None,
                 tool_name: None,
+                attachments: vec![],
             },
             LlmMessage {
                 role: "tool".into(),
@@ -335,6 +392,7 @@ mod tests {
                 tool_calls: vec![],
                 tool_call_id: Some("t1".into()),
                 tool_name: Some("list_files".into()),
+                attachments: vec![],
             },
             LlmMessage {
                 role: "tool".into(),
@@ -342,6 +400,7 @@ mod tests {
                 tool_calls: vec![],
                 tool_call_id: Some("t2".into()),
                 tool_name: Some("read_file".into()),
+                attachments: vec![],
             },
         ];
         let built = build_anthropic_messages(&msgs);

@@ -72,6 +72,26 @@ export interface InlineToolTrace {
   durationMs: number;
 }
 
+export interface AttachmentUpload {
+  name: string;
+  mimeType: string;
+  isImage: boolean;
+  dataBase64: string;
+  thumbnailDataUrl?: string | null;
+  textContent?: string | null;
+}
+
+export interface StoredAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  isImage: boolean;
+  sizeBytes: number;
+  relativePath: string;
+  savedPath: string;
+  thumbnailDataUrl?: string | null;
+}
+
 export interface ChatMessage {
   id: string;
   botId: string;
@@ -83,6 +103,77 @@ export interface ChatMessage {
   routineId?: string | null;
   senderBotId?: string | null;
   senderBotName?: string | null;
+  attachmentsJson?: string | null;
+  modelUsed?: string | null;
+  providerUsed?: string | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  tokensPerSec?: number | null;
+  costUsd?: number | null;
+}
+
+export interface BotTodo {
+  id: string;
+  botId: string;
+  title: string;
+  status: "pending" | "in_progress" | "done" | "failed" | string;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface TodoInput {
+  title: string;
+  status: string;
+}
+
+export interface TeamEvent {
+  id: string;
+  eventType: "spawn" | "message" | "read" | string;
+  fromBotId: string;
+  fromBotName: string;
+  toBotId?: string | null;
+  toBotName?: string | null;
+  summary: string;
+  status: "active" | "completed" | "error" | string;
+  durationMs: number;
+  createdAt: string;
+}
+
+export interface BotContextStats {
+  contextTokens: number;
+  contextWindow: number;
+  lastTokensPerSec: number;
+  lastModel: string;
+}
+
+export interface SessionMetrics {
+  totalApiCostUsd: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  apiRequests: number;
+  botContext: Record<string, BotContextStats>;
+}
+
+export interface AgyUsageBucket {
+  id: string;
+  name: string;
+  window: string;
+  remainingPercent: number;
+  resetTime?: string | null;
+  description?: string | null;
+}
+
+export interface AgyUsageGroup {
+  name: string;
+  description: string;
+  buckets: AgyUsageBucket[];
+}
+
+export interface AgyUsageReport {
+  available: boolean;
+  groups: AgyUsageGroup[];
+  fetchedAt: string;
+  error: string | null;
 }
 
 export interface ToolExecutionRecord {
@@ -214,6 +305,7 @@ export interface BootstrapState {
   sections: SidebarSection[];
   bots: Bot[];
   pendingApprovals: PendingApproval[];
+  sessionMetrics: SessionMetrics;
 }
 
 export interface ConnectionTestResult {
@@ -223,7 +315,7 @@ export interface ConnectionTestResult {
   modelCount: number;
 }
 
-export type MainView = "chat" | "routines" | "providers" | "settings";
+export type MainView = "chat" | "overview" | "routines" | "providers" | "settings";
 export type RightPanelMode = "none" | "computer" | "details";
 
 export const ALL_TOOLS: { id: string; label: string; desc: string; sensitive: boolean }[] = [
@@ -239,4 +331,5 @@ export const ALL_TOOLS: { id: string; label: string; desc: string; sensitive: bo
   { id: "create_bot", label: "Create Bot", desc: "Spawn a new specialized bot", sensitive: false },
   { id: "message_bot", label: "Message Bot", desc: "Talk to and delegate tasks to other bots", sensitive: false },
   { id: "read_bot_chat", label: "Read Bot Chat", desc: "Read another bot's conversation", sensitive: false },
+  { id: "update_todos", label: "To-Do Goals", desc: "Design and track structured goal checklists", sensitive: false },
 ];

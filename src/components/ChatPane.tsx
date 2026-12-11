@@ -15,22 +15,34 @@ import {
   Brain,
   Wrench,
   Clock,
-  Cpu,
   Paperclip,
   Search,
   RefreshCw,
+  Copy,
+  Image as ImageIcon,
+  FileText,
+  ListChecks,
+  Loader2,
+  Circle,
+  CheckCircle2,
+  AlertCircle,
+  Upload,
 } from "lucide-react";
 import type {
   AgyCliStatus,
+  AttachmentUpload,
   Bot,
+  BotTodo,
   ChatMessage,
   InlineToolTrace,
   PendingApproval,
   ProviderConfig,
   RightPanelMode,
+  StoredAttachment,
   WorkspaceFileEntry,
 } from "../types";
 import { BotAvatar } from "../lib/avatars";
+import { ModelLogo } from "../lib/modelLogos";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { api } from "../lib/api";
 
@@ -45,6 +57,7 @@ interface ChatPaneProps {
   bot: Bot;
   bots: Bot[];
   messages: ChatMessage[];
+  todos: BotTodo[];
   liveStream: LiveStreamState | null;
   pendingApprovals: PendingApproval[];
   providers: ProviderConfig[];
@@ -57,9 +70,10 @@ interface ChatPaneProps {
   rightPanel: RightPanelMode;
   errorBanner: string | null;
   onDismissError: () => void;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, attachments?: AttachmentUpload[]) => void;
   onStopRun: () => void;
   onClearChat: () => void;
+  onClearTodos: () => void;
   onResolveApproval: (id: string, decision: "approve" | "approve_session" | "reject") => void;
   onToggleRightPanel: (mode: RightPanelMode) => void;
   onQuickSwitchModel: (providerId: string | null, model: string | null) => void;
@@ -79,6 +93,87 @@ function parseTraces(raw?: string | null): InlineToolTrace[] {
   }
 }
 
+function parseAttachments(raw?: string | null): StoredAttachment[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function createImageThumbnail(dataUrl: string, maxDim = 280): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL("image/jpeg", 0.78));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+async function fileToAttachmentUpload(file: File): Promise<AttachmentUpload> {
+  const isImage = file.type.startsWith("image/");
+  const dataUrl: string = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
+  const base64Part = dataUrl.includes("base64,")
+    ? dataUrl.split("base64,")[1]
+    : dataUrl;
+
+  if (isImage) {
+    const thumb = await createImageThumbnail(dataUrl);
+    return {
+      name: file.name || `screenshot-${Date.now()}.png`,
+      mimeType: file.type || "image/png",
+      isImage: true,
+      dataBase64: base64Part,
+      thumbnailDataUrl: thumb,
+    };
+  }
+
+  let textContent: string | null = null;
+  if (
+    file.size <= 256 * 1024 &&
+    (file.type.startsWith("text/") ||
+      /\.(txt|md|json|ts|tsx|js|jsx|py|rs|toml|yaml|yml|css|html|csv|log|xml|sql|sh|ps1)$/i.test(
+        file.name
+      ))
+  ) {
+    try {
+      textContent = await file.text();
+    } catch {
+      textContent = null;
+    }
+  }
+
+  return {
+    name: file.name || "file.bin",
+    mimeType: file.type || "application/octet-stream",
+    isImage: false,
+    dataBase64: base64Part,
+    textContent,
+  };
+}
+
 const ToolTracesAccordion: React.FC<{ traces: InlineToolTrace[] }> = ({ traces }) => {
   const [expanded, setExpanded] = useState(false);
   if (traces.length === 0) return null;
@@ -90,13 +185,13 @@ const ToolTracesAccordion: React.FC<{ traces: InlineToolTrace[] }> = ({ traces }
     <div
       className="mb-2.5 overflow-hidden rounded-xl border"
       style={{
-        backgroundColor: "var(--bg-surface)",
+        backgroundColor: "var(--bg-app)",
         borderColor: "var(--border-subtle)",
       }}
     >
       <button
         onClick={() => setExpanded((v) => !v)}
-        className="btn-ghost flex w-full items-center justify-between px-3 py-2 text-left text-xs"
+        className="btn-ghost flex w-full items-center justify-between px-3 py-1.5 text-left text-xs"
       >
         <span className="flex min-w-0 items-center gap-2">
           <Wrench
@@ -128,7 +223,7 @@ const ToolTracesAccordion: React.FC<{ traces: InlineToolTrace[] }> = ({ traces }
               key={t.id}
               className="rounded-lg border p-2.5 text-xs"
               style={{
-                backgroundColor: "var(--bg-app)",
+                backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
               }}
             >
@@ -188,7 +283,7 @@ const ReasoningAccordion: React.FC<{ reasoning: string }> = ({ reasoning }) => {
     <div
       className="mb-2.5 overflow-hidden rounded-xl border"
       style={{
-        backgroundColor: "var(--bg-surface)",
+        backgroundColor: "var(--bg-app)",
         borderColor: "var(--border-subtle)",
       }}
     >
@@ -217,10 +312,110 @@ const ReasoningAccordion: React.FC<{ reasoning: string }> = ({ reasoning }) => {
   );
 };
 
+const AssistantResultCard: React.FC<{
+  bot: Bot;
+  msg: ChatMessage;
+}> = ({ bot, msg }) => {
+  const [copied, setCopied] = useState(false);
+  const traces = parseTraces(msg.toolCallsJson);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(msg.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore
+    }
+  };
+
+  const totalTok = (msg.inputTokens || 0) + (msg.outputTokens || 0);
+
+  return (
+    <div className="animate-message space-y-2">
+      {(msg.reasoning || traces.length > 0) && (
+        <div className="pl-1">
+          {msg.reasoning && <ReasoningAccordion reasoning={msg.reasoning} />}
+          <ToolTracesAccordion traces={traces} />
+        </div>
+      )}
+
+      {/* Elevated Stand-Out Result Card */}
+      <div
+        className="group overflow-hidden rounded-2xl border shadow-sm transition-colors hover:border-[var(--border-strong)]"
+        style={{
+          backgroundColor: "var(--bg-surface)",
+          borderColor: "var(--border-strong)",
+        }}
+      >
+        <div
+          className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <BotAvatar shape={bot.avatarShape} size="xs" />
+            <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+              {bot.name}
+            </span>
+            {msg.modelUsed && (
+              <span
+                className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px]"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <ModelLogo model={msg.modelUsed} providerKind={msg.providerUsed} size={10} />
+                <span className="truncate max-w-[160px]">{msg.modelUsed}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {totalTok > 0 && (
+              <span className="hidden font-mono text-[10px] sm:inline" style={{ color: "var(--text-muted)" }}>
+                {msg.tokensPerSec && msg.tokensPerSec > 0 ? `${msg.tokensPerSec.toFixed(1)} tok/s · ` : ""}
+                {totalTok.toLocaleString()} tok
+                {msg.costUsd && msg.costUsd > 0 ? ` · $${msg.costUsd.toFixed(4)}` : ""}
+              </span>
+            )}
+            <button
+              onClick={handleCopy}
+              title="Copy response"
+              className="btn-ghost flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px]"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="px-4 py-3.5">
+          <MarkdownMessage content={msg.content} />
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const ChatPane: React.FC<ChatPaneProps> = ({
   bot,
   bots,
   messages,
+  todos,
   liveStream,
   pendingApprovals,
   providers,
@@ -236,6 +431,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onSendMessage,
   onStopRun,
   onClearChat,
+  onClearTodos,
   onResolveApproval,
   onToggleRightPanel,
   onQuickSwitchModel,
@@ -245,6 +441,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onOpenSettings,
 }) => {
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<AttachmentUpload[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
+  const [todosExpanded, setTodosExpanded] = useState(true);
   const [showModelMenu, setShowModelMenu] = useState(false);
   const [modelTab, setModelTab] = useState<"api" | "agy">("api");
   const [modelSearch, setModelSearch] = useState("");
@@ -253,6 +452,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isStreaming = bot.status !== "idle" || (liveStream && liveStream.botId === bot.id);
   const usingAgy = bot.providerId === "agy-cli" || (!bot.providerId && engineMode === "agy");
@@ -278,6 +478,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       const found = agyStatus?.models.find((m) => m.id === mdlId);
       return {
         providerName: "AGY CLI",
+        providerKind: "agy",
+        modelId: mdlId || "agy",
         modelName: found?.label || mdlId || "AGY Default",
       };
     }
@@ -288,14 +490,26 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       providers.find((p) => p.enabled && p.apiKey.trim()) ||
       providers.find((p) => p.enabled && (p.kind === "ollama" || p.kind === "lmstudio"));
 
-    if (!prov) return { providerName: "No Provider", modelName: "Configure API" };
+    if (!prov) {
+      return {
+        providerName: "No Provider",
+        providerKind: "generic",
+        modelId: "",
+        modelName: "Configure API",
+      };
+    }
     const mdl =
       bot.model ||
       (!bot.providerId ? defaultModel : null) ||
       prov.defaultModel ||
       prov.models[0] ||
       "model";
-    return { providerName: prov.name, modelName: mdl };
+    return {
+      providerName: prov.name,
+      providerKind: prov.kind,
+      modelId: mdl,
+      modelName: mdl,
+    };
   }, [usingAgy, bot, agyDefaultModel, agyStatus, providers, defaultProviderId, defaultModel]);
 
   const botApprovals = useMemo(
@@ -303,14 +517,45 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     [pendingApprovals, bot.id]
   );
 
+  const stageFiles = async (files: File[]) => {
+    const uploads = await Promise.all(files.map(fileToAttachmentUpload));
+    setAttachments((prev) => [...prev, ...uploads]);
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const files: File[] = [];
+    for (const item of items) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      await stageFiles(files);
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length > 0) {
+      await stageFiles(files);
+    }
+  };
+
   const handleSubmit = () => {
     const trimmed = draft.trim();
-    if (!trimmed || isStreaming) return;
+    if ((!trimmed && attachments.length === 0) || isStreaming) return;
+    const toSend = attachments;
     setDraft("");
+    setAttachments([]);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-    onSendMessage(trimmed);
+    onSendMessage(trimmed, toSend);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -345,8 +590,27 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     textareaRef.current?.focus();
   };
 
+  const doneCount = todos.filter((t) => t.status === "done").length;
+
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col" style={{ backgroundColor: "var(--bg-app)" }}>
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+      className="relative flex h-full min-w-0 flex-1 flex-col"
+      style={{ backgroundColor: "var(--bg-app)" }}
+    >
+      {isDragging && (
+        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center border-2 border-dashed border-[var(--text-primary)] bg-black/50 backdrop-blur-xs">
+          <div className="rounded-2xl border px-6 py-4 text-sm font-medium" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-strong)" }}>
+            Drop files or screenshots to attach
+          </div>
+        </div>
+      )}
+
       {/* Clean Top Bot Header */}
       <div
         className="flex h-[54px] shrink-0 items-center justify-between border-b px-4"
@@ -358,11 +622,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           }
           className="btn-ghost flex min-w-0 items-center gap-2.5 rounded-xl px-2 py-1 text-left"
         >
-          <BotAvatar
-            shape={bot.avatarShape}
-            size="sm"
-            status={bot.status}
-          />
+          <BotAvatar shape={bot.avatarShape} size="sm" status={bot.status} />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
@@ -376,7 +636,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </div>
         </button>
 
-        {/* Right Controls: Clear, Computer Panel, Bot Details */}
+        {/* Right Controls */}
         <div className="flex items-center gap-1.5">
           {messages.length > 0 && (
             <button
@@ -422,7 +682,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       </div>
 
-      {/* Subtle Setup Banner when no provider has a key / local endpoint */}
       {!hasConfiguredProvider && (
         <div
           className="flex items-center justify-between border-b px-4 py-2 text-xs"
@@ -432,7 +691,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           }}
         >
           <span style={{ color: "var(--text-secondary)" }}>
-            Add an LLM API key or connect local Ollama / LM Studio to start chatting.
+            Add an LLM API key or switch to AGY CLI mode to start chatting.
           </span>
           <button
             onClick={onOpenProviders}
@@ -443,7 +702,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       )}
 
-      {/* Error Banner */}
       {errorBanner && (
         <div className="animate-fade-in flex items-center justify-between border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
           <span className="truncate pr-4">{errorBanner}</span>
@@ -458,11 +716,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         <div className="mx-auto max-w-3xl space-y-6">
           {messages.length === 0 && !liveStream && (
             <div className="animate-pop-in flex flex-col items-center justify-center py-16 text-center">
-              <BotAvatar
-                shape={bot.avatarShape}
-                size="xl"
-                status={bot.status}
-              />
+              <BotAvatar shape={bot.avatarShape} size="xl" status={bot.status} />
               <h2
                 className="mt-4 text-lg font-semibold tracking-tight"
                 style={{ color: "var(--text-primary)" }}
@@ -473,7 +727,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 {bot.role}
               </p>
               <p className="mt-4 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-                Pick a model in the chatbar below and send a message to begin.
+                Paste screenshots (<kbd className="font-mono">Ctrl+V</kbd>), drop files, or pick a model below.
               </p>
             </div>
           )}
@@ -483,27 +737,58 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               const senderBot = msg.senderBotId
                 ? bots.find((b) => b.id === msg.senderBotId)
                 : null;
+              const msgAtts = parseAttachments(msg.attachmentsJson);
               return (
                 <div key={msg.id} className="animate-message flex justify-end">
-                  <div className="max-w-[82%]">
+                  <div className="max-w-[82%] space-y-1.5">
                     {msg.routineId && (
-                      <div className="mb-1 flex items-center justify-end gap-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                      <div className="flex items-center justify-end gap-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
                         <Clock className="h-3 w-3" />
                         <span>Scheduled Routine</span>
                       </div>
                     )}
                     {msg.senderBotName && (
-                      <div className="mb-1 flex justify-end">
+                      <div className="flex justify-end">
                         <button
                           onClick={() => msg.senderBotId && onSelectBot(msg.senderBotId)}
                           className="btn-secondary inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px]"
                           style={{ color: "var(--text-secondary)" }}
                         >
-                          {senderBot && (
-                            <BotAvatar shape={senderBot.avatarShape} size="xs" />
-                          )}
+                          {senderBot && <BotAvatar shape={senderBot.avatarShape} size="xs" />}
                           <span>From {msg.senderBotName}</span>
                         </button>
+                      </div>
+                    )}
+                    {msgAtts.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        {msgAtts.map((att) =>
+                          att.isImage && att.thumbnailDataUrl ? (
+                            <div
+                              key={att.id}
+                              className="overflow-hidden rounded-xl border"
+                              style={{ borderColor: "var(--border-strong)" }}
+                            >
+                              <img
+                                src={att.thumbnailDataUrl}
+                                alt={att.name}
+                                className="max-h-36 max-w-[200px] object-cover"
+                              />
+                            </div>
+                          ) : (
+                            <div
+                              key={att.id}
+                              className="flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px]"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-secondary)",
+                              }}
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              <span className="max-w-[160px] truncate font-mono">{att.name}</span>
+                            </div>
+                          )
+                        )}
                       </div>
                     )}
                     <div
@@ -521,50 +806,85 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               );
             }
 
-            const traces = parseTraces(msg.toolCallsJson);
-            return (
-              <div key={msg.id} className="animate-message flex items-start gap-3">
-                <BotAvatar shape={bot.avatarShape} size="xs" />
-                <div className="min-w-0 flex-1 pt-0.5">
-                  {msg.reasoning && <ReasoningAccordion reasoning={msg.reasoning} />}
-                  <ToolTracesAccordion traces={traces} />
-                  <MarkdownMessage content={msg.content} />
-                </div>
-              </div>
-            );
+            return <AssistantResultCard key={msg.id} bot={bot} msg={msg} />;
           })}
 
-          {/* Active Live Streaming Bubble */}
+          {/* Active Live Streaming Result Card */}
           {liveStream && liveStream.botId === bot.id && (
-            <div className="animate-message flex items-start gap-3">
-              <BotAvatar
-                shape={bot.avatarShape}
-                size="xs"
-                status={bot.status}
-              />
-              <div className="min-w-0 flex-1 pt-0.5">
-                {liveStream.reasoning && (
-                  <ReasoningAccordion reasoning={liveStream.reasoning} />
-                )}
-                <ToolTracesAccordion traces={liveStream.traces} />
-                {liveStream.content ? (
-                  <MarkdownMessage content={liveStream.content} />
-                ) : (
-                  <div className="flex items-center gap-2.5 py-1 text-xs" style={{ color: "var(--text-muted)" }}>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "0ms" }} />
-                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "160ms" }} />
-                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "320ms" }} />
+            <div className="animate-message space-y-2">
+              {(liveStream.reasoning || liveStream.traces.length > 0) && (
+                <div className="pl-1">
+                  {liveStream.reasoning && (
+                    <ReasoningAccordion reasoning={liveStream.reasoning} />
+                  )}
+                  <ToolTracesAccordion traces={liveStream.traces} />
+                </div>
+              )}
+
+              <div
+                className="overflow-hidden rounded-2xl border"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-strong)",
+                }}
+              >
+                <div
+                  className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <div className="flex items-center gap-2">
+                    <BotAvatar shape={bot.avatarShape} size="xs" status={bot.status} />
+                    <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                      {bot.name}
                     </span>
-                    <span>
-                      {bot.status === "awaiting_approval"
-                        ? "Waiting for your approval..."
-                        : bot.status === "running"
-                        ? "Executing tool..."
-                        : "Thinking..."}
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px]"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <ModelLogo
+                        model={resolvedModelInfo.modelId}
+                        providerKind={resolvedModelInfo.providerKind}
+                        size={10}
+                      />
+                      <span>{resolvedModelInfo.modelName}</span>
                     </span>
                   </div>
-                )}
+                  <span className="font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                    {bot.status === "awaiting_approval"
+                      ? "awaiting approval"
+                      : bot.status === "running"
+                      ? "running tool..."
+                      : "streaming..."}
+                  </span>
+                </div>
+
+                <div className="px-4 py-3.5">
+                  {liveStream.content ? (
+                    <MarkdownMessage content={liveStream.content} />
+                  ) : (
+                    <div className="flex items-center gap-2.5 py-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "0ms" }} />
+                        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "160ms" }} />
+                        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "320ms" }} />
+                      </span>
+                      <span>
+                        {bot.status === "awaiting_approval"
+                          ? "Waiting for your approval..."
+                          : bot.status === "running"
+                          ? "Executing tool..."
+                          : "Thinking..."}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -623,8 +943,99 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       </div>
 
-      {/* Chatbar Composer with Integrated Model Selector */}
-      <div className="shrink-0 px-4 pb-4 pt-1">
+      {/* Live Goal / To-Do Strip above Composer */}
+      {todos.length > 0 && (
+        <div className="shrink-0 px-4 pb-1.5">
+          <div
+            className="animate-slide-up mx-auto max-w-3xl overflow-hidden rounded-xl border text-xs"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <div className="flex items-center justify-between px-3 py-1.5">
+              <button
+                onClick={() => setTodosExpanded((v) => !v)}
+                className="flex items-center gap-2 font-medium"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <ListChecks className="h-3.5 w-3.5" style={{ color: "var(--text-secondary)" }} />
+                <span>
+                  Goals ({doneCount}/{todos.length})
+                </span>
+                <div
+                  className="h-1.5 w-16 overflow-hidden rounded-full"
+                  style={{ backgroundColor: "var(--bg-elevated)" }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.round((doneCount / todos.length) * 100)}%`,
+                      backgroundColor: "var(--text-primary)",
+                    }}
+                  />
+                </div>
+                {todosExpanded ? (
+                  <ChevronDown className="h-3 w-3" style={{ color: "var(--text-muted)" }} />
+                ) : (
+                  <ChevronRight className="h-3 w-3" style={{ color: "var(--text-muted)" }} />
+                )}
+              </button>
+
+              <button
+                onClick={onClearTodos}
+                title="Clear goals"
+                className="btn-ghost rounded p-0.5 text-[11px]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+
+            {todosExpanded && (
+              <div
+                className="max-h-36 space-y-1 overflow-y-auto border-t px-3 py-2"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                {todos.map((t) => (
+                  <div key={t.id} className="flex items-center gap-2 text-[11.5px]">
+                    {t.status === "done" ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    ) : t.status === "in_progress" ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: "var(--text-primary)" }} />
+                    ) : t.status === "failed" ? (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    ) : (
+                      <Circle className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
+                    )}
+                    <span
+                      className={t.status === "done" ? "line-through opacity-60" : ""}
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {t.title}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Hidden File Picker */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={async (e) => {
+          const files = Array.from(e.target.files || []);
+          if (files.length > 0) await stageFiles(files);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Chatbar Composer with Attachments & Model Selector */}
+      <div className="shrink-0 px-4 pb-3 pt-1">
         <div
           className="relative mx-auto max-w-3xl rounded-2xl border p-2 transition-colors focus-within:border-[var(--border-strong)]"
           style={{
@@ -632,21 +1043,35 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Workspace File Attach Popover */}
+          {/* Plus Menu: Upload File OR Reference Workspace File */}
           {showAttachMenu && (
             <div
-              className="animate-slide-up absolute bottom-full left-0 mb-2 w-72 overflow-hidden rounded-xl border p-1.5"
+              className="animate-slide-up absolute bottom-full left-0 z-40 mb-2 w-72 overflow-hidden rounded-xl border p-1.5"
               style={{
                 backgroundColor: "var(--bg-elevated)",
                 borderColor: "var(--border-strong)",
                 boxShadow: "var(--shadow-popover)",
               }}
             >
+              <button
+                onClick={() => {
+                  setShowAttachMenu(false);
+                  fileInputRef.current?.click();
+                }}
+                className="btn-ghost flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Attach File or Screenshot...</span>
+              </button>
+
+              <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
+
               <div
                 className="flex items-center justify-between px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
                 style={{ color: "var(--text-muted)" }}
               >
-                <span>Reference Workspace File</span>
+                <span>Workspace Files</span>
                 <button onClick={() => setShowAttachMenu(false)} className="btn-ghost rounded p-0.5">
                   <X className="h-3 w-3" />
                 </button>
@@ -656,7 +1081,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   No files in workspace yet.
                 </div>
               ) : (
-                <div className="max-h-48 overflow-y-auto">
+                <div className="max-h-44 overflow-y-auto">
                   {workspaceFiles.map((f) => (
                     <button
                       key={f.relativePath}
@@ -672,6 +1097,44 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             </div>
           )}
 
+          {/* Staged Attachment Chips */}
+          {attachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2 px-1.5 pt-1">
+              {attachments.map((att, idx) => (
+                <div
+                  key={`${att.name}-${idx}`}
+                  className="animate-pop-in relative flex items-center gap-2 rounded-xl border p-1.5 pr-7 text-xs"
+                  style={{
+                    backgroundColor: "var(--bg-app)",
+                    borderColor: "var(--border-strong)",
+                  }}
+                >
+                  {att.isImage && att.thumbnailDataUrl ? (
+                    <img
+                      src={att.thumbnailDataUrl}
+                      alt={att.name}
+                      className="h-9 w-9 rounded-lg object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: "var(--bg-elevated)" }}>
+                      {att.isImage ? <ImageIcon className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
+                    </span>
+                  )}
+                  <span className="max-w-[140px] truncate font-mono text-[11px]" style={{ color: "var(--text-primary)" }}>
+                    {att.name}
+                  </span>
+                  <button
+                    onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                    className="btn-ghost absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full"
+                    title="Remove attachment"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <textarea
             ref={textareaRef}
             rows={1}
@@ -681,23 +1144,24 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               e.target.style.height = "auto";
               e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
             }}
+            onPaste={handlePaste}
             onKeyDown={handleKeyDown}
-            placeholder={`Message ${bot.name}...`}
+            placeholder={`Message ${bot.name}... (Ctrl+V to paste screenshot)`}
             className="w-full resize-none bg-transparent px-2.5 py-1.5 text-[13.5px] outline-none placeholder:text-[var(--text-muted)]"
             style={{ color: "var(--text-primary)", maxHeight: 160 }}
           />
 
           <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5">
               <button
                 onClick={openAttachMenu}
-                title="Reference workspace file"
+                title="Attach file, screenshot, or workspace reference"
                 className="btn-secondary flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
 
-              {/* Model Selector inside Chatbar */}
+              {/* Model Selector inside Chatbar with Official Brand Logos */}
               <div ref={modelMenuRef} className="relative min-w-0">
                 <button
                   onClick={() => {
@@ -706,10 +1170,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     setModelTab(usingAgy ? "agy" : "api");
                     setShowModelMenu((v) => !v);
                   }}
-                  className="btn-secondary flex h-7 max-w-[270px] items-center gap-1.5 rounded-lg px-2.5 text-[11.5px]"
-                  title="Select LLM model or Headless AGY CLI for this bot"
+                  className="btn-secondary flex h-7 max-w-[280px] items-center gap-1.5 rounded-lg px-2.5 text-[11.5px]"
+                  title="Select LLM model or Headless AGY CLI"
                 >
-                  <Cpu className="h-3 w-3 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                  <ModelLogo
+                    model={resolvedModelInfo.modelId}
+                    providerKind={resolvedModelInfo.providerKind}
+                    size={13}
+                  />
                   <span className="truncate font-medium" style={{ color: "var(--text-primary)" }}>
                     {resolvedModelInfo.modelName}
                   </span>
@@ -733,7 +1201,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       boxShadow: "var(--shadow-popover)",
                     }}
                   >
-                    {/* API vs AGY CLI mode tabs */}
                     <div
                       className="mb-1.5 grid grid-cols-2 gap-1 rounded-lg border p-0.5 text-[11px] font-medium"
                       style={{
@@ -803,8 +1270,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs"
                       style={{ color: "var(--text-primary)" }}
                     >
-                      <span>
-                        {modelTab === "agy" ? "AGY Default Model" : "Inherit Global Default"}
+                      <span className="flex items-center gap-2">
+                        <ModelLogo providerKind={modelTab === "agy" ? "agy" : "generic"} size={13} />
+                        <span>
+                          {modelTab === "agy" ? "AGY Default Model" : "Inherit Global Default"}
+                        </span>
                       </span>
                       {((modelTab === "agy" && bot.providerId === "agy-cli" && !bot.model) ||
                         (modelTab === "api" && !bot.providerId)) && (
@@ -815,7 +1285,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
 
                     {modelTab === "agy" ? (
-                      <div className="max-h-60 overflow-y-auto space-y-0.5">
+                      <div className="max-h-60 space-y-0.5 overflow-y-auto">
                         {!agyStatus?.installed ? (
                           <div className="px-2.5 py-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
                             {agyStatus?.error || "agy CLI not detected. Configure path in Settings."}
@@ -842,12 +1312,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                   className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
                                   style={{ color: "var(--text-primary)" }}
                                 >
-                                  <div className="min-w-0 pr-2">
-                                    <div className="truncate font-medium text-[11.5px]">
-                                      {m.label}
-                                    </div>
-                                    <div className="truncate font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
-                                      {m.id}
+                                  <div className="flex min-w-0 items-center gap-2 pr-2">
+                                    <ModelLogo model={m.id} providerKind="agy" size={14} />
+                                    <div className="min-w-0">
+                                      <div className="truncate text-[11.5px] font-medium">
+                                        {m.label}
+                                      </div>
+                                      <div className="truncate font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                                        {m.id}
+                                      </div>
                                     </div>
                                   </div>
                                   {active && <Check className="h-3.5 w-3.5 shrink-0" />}
@@ -857,7 +1330,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         )}
                       </div>
                     ) : (
-                      <div className="max-h-60 overflow-y-auto space-y-1">
+                      <div className="max-h-60 space-y-1 overflow-y-auto">
                         {providers
                           .filter((p) => p.enabled)
                           .map((p) => {
@@ -876,10 +1349,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                             return (
                               <div key={p.id} className="px-1">
                                 <div
-                                  className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
+                                  className="flex items-center gap-1.5 px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
                                   style={{ color: "var(--text-muted)" }}
                                 >
-                                  {p.name}
+                                  <ModelLogo providerKind={p.kind} size={11} />
+                                  <span>{p.name}</span>
                                 </div>
                                 {candidates.map((m) => {
                                   const active =
@@ -894,8 +1368,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                       className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
                                       style={{ color: "var(--text-primary)" }}
                                     >
-                                      <span className="truncate font-mono text-[11px]">
-                                        {m}
+                                      <span className="flex min-w-0 items-center gap-2 pr-2">
+                                        <ModelLogo model={m} providerKind={p.kind} size={13} />
+                                        <span className="truncate font-mono text-[11px]">
+                                          {m}
+                                        </span>
                                       </span>
                                       {active && <Check className="h-3.5 w-3.5 shrink-0" />}
                                     </button>
@@ -934,7 +1411,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             ) : (
               <button
                 onClick={handleSubmit}
-                disabled={!draft.trim()}
+                disabled={!draft.trim() && attachments.length === 0}
                 className="btn-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
                 title="Send (Enter)"
               >

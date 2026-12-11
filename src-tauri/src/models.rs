@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +58,33 @@ pub struct Bot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AttachmentUpload {
+    pub name: String,
+    pub mime_type: String,
+    pub is_image: bool,
+    pub data_base64: String,
+    #[serde(default)]
+    pub thumbnail_data_url: Option<String>,
+    #[serde(default)]
+    pub text_content: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredAttachment {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub is_image: bool,
+    pub size_bytes: u64,
+    pub relative_path: String,
+    pub saved_path: String,
+    #[serde(default)]
+    pub thumbnail_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub id: String,
     pub bot_id: String,
@@ -69,6 +98,103 @@ pub struct ChatMessage {
     pub sender_bot_id: Option<String>,
     #[serde(default)]
     pub sender_bot_name: Option<String>,
+    #[serde(default)]
+    pub attachments_json: Option<String>,
+    #[serde(default)]
+    pub model_used: Option<String>,
+    #[serde(default)]
+    pub provider_used: Option<String>,
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+    #[serde(default)]
+    pub tokens_per_sec: Option<f64>,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTodo {
+    pub id: String,
+    pub bot_id: String,
+    pub title: String,
+    /// pending | in_progress | done | failed
+    pub status: String,
+    pub sort_order: i32,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoInput {
+    pub title: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamEvent {
+    pub id: String,
+    /// spawn | message | read
+    pub event_type: String,
+    pub from_bot_id: String,
+    pub from_bot_name: String,
+    pub to_bot_id: Option<String>,
+    pub to_bot_name: Option<String>,
+    pub summary: String,
+    /// active | completed | error
+    pub status: String,
+    pub duration_ms: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BotContextStats {
+    pub context_tokens: u64,
+    pub context_window: u64,
+    pub last_tokens_per_sec: f64,
+    pub last_model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMetrics {
+    pub total_api_cost_usd: f64,
+    pub total_input_tokens: u64,
+    pub total_output_tokens: u64,
+    pub api_requests: u64,
+    pub bot_context: HashMap<String, BotContextStats>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyUsageBucket {
+    pub id: String,
+    pub name: String,
+    pub window: String,
+    pub remaining_percent: f64,
+    pub reset_time: Option<String>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyUsageGroup {
+    pub name: String,
+    pub description: String,
+    pub buckets: Vec<AgyUsageBucket>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyUsageReport {
+    pub available: bool,
+    pub groups: Vec<AgyUsageGroup>,
+    pub fetched_at: String,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -229,6 +355,7 @@ pub struct BootstrapState {
     pub sections: Vec<SidebarSection>,
     pub bots: Vec<Bot>,
     pub pending_approvals: Vec<PendingApproval>,
+    pub session_metrics: SessionMetrics,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

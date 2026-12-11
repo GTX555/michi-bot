@@ -4,6 +4,7 @@ mod commands;
 mod db;
 mod llm;
 mod models;
+mod pricing;
 mod scheduler;
 mod state;
 mod tools;
@@ -182,6 +183,13 @@ pub fn run() {
             commands::install_update,
             commands::check_agy_cli,
             commands::list_bots,
+            commands::get_todos,
+            commands::get_all_todos,
+            commands::save_todos,
+            commands::clear_todos,
+            commands::get_team_events,
+            commands::get_session_metrics,
+            commands::get_agy_usage,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Michi Bot");

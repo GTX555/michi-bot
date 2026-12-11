@@ -13,6 +13,7 @@ import {
   FolderPlus,
   ShieldAlert,
   Trash2,
+  Network,
 } from "lucide-react";
 import type { Bot, MainView, PendingApproval, SidebarSection } from "../types";
 import { BotAvatar } from "../lib/avatars";
@@ -325,6 +326,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
         className="space-y-0.5 border-t p-2.5"
         style={{ borderColor: "var(--border-subtle)" }}
       >
+        <button
+          onClick={() => onSelectView("overview")}
+          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
+          style={{
+            backgroundColor:
+              activeView === "overview" ? "var(--bg-elevated)" : undefined,
+            color:
+              activeView === "overview"
+                ? "var(--text-primary)"
+                : "var(--text-secondary)",
+          }}
+        >
+          <span className="flex items-center gap-2.5">
+            <Network className="h-4 w-4" />
+            <span>Agents Overview</span>
+          </span>
+          {bots.some((b) => b.status !== "idle") && (
+            <span
+              title="Active agents"
+              className="flex items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[10px]"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+              <span>{bots.filter((b) => b.status !== "idle").length}</span>
+            </span>
+          )}
+        </button>
+
         <button
           onClick={() => onSelectView("routines")}
           className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"

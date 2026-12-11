@@ -1,7 +1,11 @@
+use std::fs;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -11,11 +15,12 @@ use uuid::Uuid;
 
 use crate::agy;
 use crate::db;
-use crate::llm::{self, LlmMessage, LlmStreamEvent, LlmToolCall};
+use crate::llm::{self, LlmAttachment, LlmMessage, LlmStreamEvent, LlmToolCall};
 use crate::models::{
-    AppSettings, ApprovalDecision, Bot, BotMemory, ChatMessage, PendingApproval, ProviderConfig,
-    ToolExecutionRecord,
+    AppSettings, ApprovalDecision, AttachmentUpload, Bot, BotContextStats, BotMemory, BotTodo,
+    ChatMessage, PendingApproval, ProviderConfig, StoredAttachment, ToolExecutionRecord,
 };
+use crate::pricing;
 use crate::state::{AppState, PendingApprovalEntry};
 use crate::tools;
 
@@ -89,7 +94,12 @@ fn resolve_engine(state: &AppState, bot: &Bot) -> Result<ResolvedEngine, String>
             .model
             .as_deref()
             .filter(|m| !m.trim().is_empty())
-            .or_else(|| settings.agy_default_model.as_deref().filter(|m| !m.trim().is_empty()))
+            .or_else(|| {
+                settings
+                    .agy_default_model
+                    .as_deref()
+                    .filter(|m| !m.trim().is_empty())
+            })
             .map(String::from);
 
         return Ok(ResolvedEngine::Agy {
@@ -191,6 +201,125 @@ fn format_team_roster(bots: &[Bot], self_id: &str) -> String {
         .join("\n")
 }
 
+fn format_todos_section(todos: &[BotTodo]) -> String {
+    if todos.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = todos
+        .iter()
+        .map(|t| format!("- [{}] {}", t.status, t.title))
+        .collect();
+    format!("\n\n[Current To-Do Goals]\n{}", lines.join("\n"))
+}
+
+fn persist_attachments(
+    app: &AppHandle,
+    bot_id: &str,
+    workspace_dir: &str,
+    uploads: &[AttachmentUpload],
+) -> Result<(Vec<StoredAttachment>, Vec<LlmAttachment>, String), String> {
+    if uploads.is_empty() {
+        return Ok((Vec::new(), Vec::new(), String::new()));
+    }
+
+    let ws_root = PathBuf::from(workspace_dir);
+    let att_dir = ws_root.join("attachments");
+    fs::create_dir_all(&att_dir).map_err(|e| format!("Failed creating attachments dir: {e}"))?;
+
+    let mut stored = Vec::new();
+    let mut llm_images = Vec::new();
+    let mut text_notes = Vec::new();
+
+    for up in uploads {
+        let clean_name: String = up
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let short_id = &Uuid::new_v4().simple().to_string()[..8];
+        let file_name = format!(
+            "{short_id}-{}",
+            if clean_name.is_empty() {
+                "attachment.bin"
+            } else {
+                &clean_name
+            }
+        );
+        let target = att_dir.join(&file_name);
+        let rel_path = format!("attachments/{file_name}");
+
+        let raw_b64 = up
+            .data_base64
+            .split_once("base64,")
+            .map(|(_, b)| b)
+            .unwrap_or(&up.data_base64)
+            .trim();
+
+        let bytes = if !raw_b64.is_empty() {
+            BASE64_STANDARD
+                .decode(raw_b64)
+                .map_err(|e| format!("Invalid attachment base64 for '{}': {e}", up.name))?
+        } else if let Some(txt) = &up.text_content {
+            txt.as_bytes().to_vec()
+        } else {
+            Vec::new()
+        };
+
+        fs::write(&target, &bytes).map_err(|e| format!("Failed saving '{}': {e}", up.name))?;
+
+        let size_bytes = bytes.len() as u64;
+        stored.push(StoredAttachment {
+            id: Uuid::new_v4().to_string(),
+            name: up.name.clone(),
+            mime_type: up.mime_type.clone(),
+            is_image: up.is_image,
+            size_bytes,
+            relative_path: rel_path.clone(),
+            saved_path: target.to_string_lossy().to_string(),
+            thumbnail_data_url: up.thumbnail_data_url.clone(),
+        });
+
+        if up.is_image {
+            let b64_for_llm = if !raw_b64.is_empty() {
+                raw_b64.to_string()
+            } else {
+                BASE64_STANDARD.encode(&bytes)
+            };
+            llm_images.push(LlmAttachment {
+                mime_type: up.mime_type.clone(),
+                data_base64: b64_for_llm,
+            });
+            text_notes.push(format!(
+                "[Attached image `{}` saved at `{}` ({} bytes)]",
+                up.name, rel_path, size_bytes
+            ));
+        } else {
+            let extracted = up.text_content.clone().unwrap_or_else(|| {
+                let slice = if bytes.len() > 16 * 1024 {
+                    &bytes[..16 * 1024]
+                } else {
+                    &bytes[..]
+                };
+                String::from_utf8_lossy(slice).to_string()
+            });
+            let capped: String = extracted.chars().take(16000).collect();
+            text_notes.push(format!(
+                "[Attached file `{}` saved at `{}` ({} bytes)]\n```\n{}\n```",
+                up.name, rel_path, size_bytes, capped
+            ));
+        }
+    }
+
+    let _ = app.emit("bot:files_updated", json!({ "botId": bot_id }));
+    Ok((stored, llm_images, text_notes.join("\n\n")))
+}
+
 pub async fn run_bot_turn(
     app: AppHandle,
     state: &AppState,
@@ -198,7 +327,35 @@ pub async fn run_bot_turn(
     user_text: String,
     routine_id: Option<String>,
 ) -> Result<ChatMessage, String> {
-    run_bot_turn_internal(app, state, bot_id, user_text, routine_id, DelegationContext::root()).await
+    run_bot_turn_internal(
+        app,
+        state,
+        bot_id,
+        user_text,
+        Vec::new(),
+        routine_id,
+        DelegationContext::root(),
+    )
+    .await
+}
+
+pub async fn run_bot_turn_with_attachments(
+    app: AppHandle,
+    state: &AppState,
+    bot_id: String,
+    user_text: String,
+    attachments: Vec<AttachmentUpload>,
+) -> Result<ChatMessage, String> {
+    run_bot_turn_internal(
+        app,
+        state,
+        bot_id,
+        user_text,
+        attachments,
+        None,
+        DelegationContext::root(),
+    )
+    .await
 }
 
 pub fn run_bot_turn_delegated<'a>(
@@ -210,7 +367,13 @@ pub fn run_bot_turn_delegated<'a>(
     delegation: DelegationContext,
 ) -> Pin<Box<dyn Future<Output = Result<ChatMessage, String>> + Send + 'a>> {
     Box::pin(run_bot_turn_internal(
-        app, state, bot_id, user_text, routine_id, delegation,
+        app,
+        state,
+        bot_id,
+        user_text,
+        Vec::new(),
+        routine_id,
+        delegation,
     ))
 }
 
@@ -219,6 +382,7 @@ async fn run_bot_turn_internal(
     state: &AppState,
     bot_id: String,
     user_text: String,
+    attachments: Vec<AttachmentUpload>,
     routine_id: Option<String>,
     delegation: DelegationContext,
 ) -> Result<ChatMessage, String> {
@@ -231,18 +395,27 @@ async fn run_bot_turn_internal(
         return Err("Deadlock prevented: target bot is already waiting on this delegation chain".into());
     }
 
-    let (bot, history, memories, team_bots, settings) = {
+    let (bot, history, memories, todos, team_bots, settings) = {
         let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
         let bot = db::get_bot(&conn, &bot_id)?
             .ok_or_else(|| format!("Bot '{bot_id}' not found"))?;
         let history = db::list_messages(&conn, &bot_id, 30)?;
         let memories = db::list_memories(&conn, &bot_id)?;
+        let todos = db::list_todos(&conn, &bot_id)?;
         let team_bots = db::list_bots(&conn)?;
         let settings = db::get_settings(&conn, &state.app_data_dir)?;
-        (bot, history, memories, team_bots, settings)
+        (bot, history, memories, todos, team_bots, settings)
     };
 
     let engine = resolve_engine(state, &bot)?;
+    let (stored_attachments, llm_attachments, attachment_notes) =
+        persist_attachments(&app, &bot_id, &bot.workspace_dir, &attachments)?;
+
+    let attachments_json = if stored_attachments.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&stored_attachments).ok()
+    };
 
     // Register cancellation channel
     let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -254,18 +427,41 @@ async fn run_bot_turn_internal(
         runs.insert(bot_id.clone(), cancel_tx);
     }
 
+    let display_text = if user_text.trim().is_empty() && !stored_attachments.is_empty() {
+        format!(
+            "Sent {} attachment{}.",
+            stored_attachments.len(),
+            if stored_attachments.len() == 1 { "" } else { "s" }
+        )
+    } else {
+        user_text.clone()
+    };
+
+    let effective_prompt_text = if attachment_notes.is_empty() {
+        display_text.clone()
+    } else {
+        format!("{display_text}\n\n{attachment_notes}")
+    };
+
     // Persist incoming user or delegated teammate message
     let user_msg = ChatMessage {
         id: Uuid::new_v4().to_string(),
         bot_id: bot_id.clone(),
         role: "user".into(),
-        content: user_text.clone(),
+        content: display_text.clone(),
         reasoning: None,
         tool_calls_json: None,
         created_at: db::now_iso(),
         routine_id: routine_id.clone(),
         sender_bot_id: delegation.sender_bot_id.clone(),
         sender_bot_name: delegation.sender_bot_name.clone(),
+        attachments_json,
+        model_used: None,
+        provider_used: None,
+        input_tokens: None,
+        output_tokens: None,
+        tokens_per_sec: None,
+        cost_usd: None,
     };
     {
         let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
@@ -284,8 +480,10 @@ async fn run_bot_turn_internal(
                 &provider,
                 &model,
                 history,
-                &user_text,
+                &effective_prompt_text,
+                llm_attachments,
                 &memories,
+                &todos,
                 &team_bots,
                 routine_id,
                 &delegation,
@@ -308,8 +506,9 @@ async fn run_bot_turn_internal(
                 model.as_deref(),
                 effort.as_deref(),
                 &permission_mode,
-                &user_text,
+                &effective_prompt_text,
                 &memories,
+                &todos,
                 &team_bots,
                 routine_id,
                 &delegation,
@@ -327,7 +526,12 @@ async fn run_bot_turn_internal(
     result
 }
 
-fn build_system_prompt(bot: &Bot, memories: &[BotMemory], team_bots: &[Bot]) -> String {
+fn build_system_prompt(
+    bot: &Bot,
+    memories: &[BotMemory],
+    todos: &[BotTodo],
+    team_bots: &[Bot],
+) -> String {
     let mut sys = bot.system_prompt.clone();
     sys.push_str(&format!(
         "\n\n[Environment]\nCurrent local time: {}\nYour sandboxed workspace directory: {}\nBot name: {} ({})",
@@ -340,6 +544,10 @@ fn build_system_prompt(bot: &Bot, memories: &[BotMemory], team_bots: &[Bot]) -> 
         "\n\n[Team Roster]\n{}\nYou can collaborate with teammates using `list_bots`, `create_bot`, `message_bot`, and `read_bot_chat` when enabled.",
         format_team_roster(team_bots, &bot.id)
     ));
+    if bot.enabled_tools.iter().any(|t| t == "update_todos") {
+        sys.push_str("\n\n[Goal Planning]\nFor multi-step or complex requests, first design a concise goal checklist with `update_todos` (statuses: `pending`, `in_progress`, `done`, `failed`), mark goals `in_progress` while working, and mark them `done` as you complete each step.");
+        sys.push_str(&format_todos_section(todos));
+    }
     if !memories.is_empty() {
         sys.push_str("\n\n[Persistent Bot Memory]");
         for mem in memories {
@@ -358,7 +566,9 @@ async fn execute_api_loop(
     model: &str,
     history: Vec<ChatMessage>,
     user_text: &str,
+    user_attachments: Vec<LlmAttachment>,
     memories: &[BotMemory],
+    todos: &[BotTodo],
     team_bots: &[Bot],
     routine_id: Option<String>,
     delegation: &DelegationContext,
@@ -366,7 +576,7 @@ async fn execute_api_loop(
 ) -> Result<ChatMessage, String> {
     let assistant_msg_id = Uuid::new_v4().to_string();
     let tool_specs = tools::get_tool_specs(&bot.enabled_tools);
-    let sys = build_system_prompt(bot, memories, team_bots);
+    let sys = build_system_prompt(bot, memories, todos, team_bots);
 
     let mut llm_messages: Vec<LlmMessage> = history
         .into_iter()
@@ -381,6 +591,7 @@ async fn execute_api_loop(
             tool_calls: Vec::new(),
             tool_call_id: None,
             tool_name: None,
+            attachments: Vec::new(),
         })
         .collect();
 
@@ -396,6 +607,7 @@ async fn execute_api_loop(
         tool_calls: Vec::new(),
         tool_call_id: None,
         tool_name: None,
+        attachments: user_attachments,
     });
 
     let mut full_content = String::new();
@@ -403,11 +615,18 @@ async fn execute_api_loop(
     let mut tool_traces: Vec<InlineToolTrace> = Vec::new();
     let max_steps = bot.max_steps.clamp(1, 30);
 
+    let mut total_input_tokens: u64 = 0;
+    let mut total_output_tokens: u64 = 0;
+    let mut first_token_at: Option<Instant> = None;
+    let mut last_metric_emit = Instant::now();
+    let mut api_calls: u64 = 0;
+
     for step in 0..max_steps {
         if *cancel_rx.borrow() {
             break;
         }
         emit_bot_status(app, state, &bot.id, "thinking");
+        api_calls += 1;
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         let http = state.http.clone();
@@ -436,10 +655,15 @@ async fn execute_api_loop(
 
         let mut step_text = String::new();
         let mut step_tool_calls: Vec<LlmToolCall> = Vec::new();
+        let mut step_in_tok: u64 = 0;
+        let mut step_out_tok: u64 = 0;
 
         while let Some(ev) = rx.recv().await {
             match ev {
                 LlmStreamEvent::Token(tok) => {
+                    if first_token_at.is_none() {
+                        first_token_at = Some(Instant::now());
+                    }
                     if step > 0
                         && step_text.is_empty()
                         && !full_content.is_empty()
@@ -457,6 +681,21 @@ async fn execute_api_loop(
                         "chat:token",
                         json!({ "botId": bot.id, "messageId": assistant_msg_id, "token": tok }),
                     );
+                    if last_metric_emit.elapsed() >= Duration::from_millis(250) {
+                        last_metric_emit = Instant::now();
+                        let elapsed = first_token_at
+                            .map(|t| t.elapsed().as_secs_f64().max(0.05))
+                            .unwrap_or(0.5);
+                        let approx_tok = (full_content.len() as f64 / 4.0).max(1.0);
+                        let _ = app.emit(
+                            "chat:metrics",
+                            json!({
+                                "botId": bot.id,
+                                "tokensPerSec": approx_tok / elapsed,
+                                "outputTokens": approx_tok.round() as u64,
+                            }),
+                        );
+                    }
                 }
                 LlmStreamEvent::Reasoning(r) => {
                     full_reasoning.push_str(&r);
@@ -467,6 +706,17 @@ async fn execute_api_loop(
                 }
                 LlmStreamEvent::ToolCall(tc) => {
                     step_tool_calls.push(tc);
+                }
+                LlmStreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => {
+                    if input_tokens > 0 {
+                        step_in_tok = input_tokens;
+                    }
+                    if output_tokens > 0 {
+                        step_out_tok = output_tokens;
+                    }
                 }
                 LlmStreamEvent::Done => {}
             }
@@ -487,6 +737,20 @@ async fn execute_api_loop(
             return Err(err);
         }
 
+        if step_in_tok == 0 {
+            let char_sum: usize = sys.len()
+                + llm_messages
+                    .iter()
+                    .map(|m| m.content.len() + 16)
+                    .sum::<usize>();
+            step_in_tok = (char_sum as u64 / 4).max(1);
+        }
+        if step_out_tok == 0 && !step_text.is_empty() {
+            step_out_tok = (step_text.len() as u64 / 4).max(1);
+        }
+        total_input_tokens = step_in_tok;
+        total_output_tokens += step_out_tok;
+
         if step_tool_calls.is_empty() {
             break;
         }
@@ -497,6 +761,7 @@ async fn execute_api_loop(
             tool_calls: step_tool_calls.clone(),
             tool_call_id: None,
             tool_name: None,
+            attachments: Vec::new(),
         });
 
         for tc in step_tool_calls {
@@ -521,10 +786,38 @@ async fn execute_api_loop(
                 tool_calls: Vec::new(),
                 tool_call_id: Some(tc.id),
                 tool_name: Some(tc.name),
+                attachments: Vec::new(),
             });
             tool_traces.push(trace);
         }
     }
+
+    let elapsed_secs = first_token_at
+        .map(|t| t.elapsed().as_secs_f64().max(0.05))
+        .unwrap_or(1.0);
+    let tokens_per_sec = if first_token_at.is_some() && total_output_tokens > 0 {
+        ((total_output_tokens as f64 / elapsed_secs) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let cost_usd = pricing::estimate_cost_usd(
+        &provider.kind,
+        model,
+        total_input_tokens,
+        total_output_tokens,
+    );
+
+    record_session_metrics(
+        app,
+        state,
+        &bot.id,
+        model,
+        total_input_tokens,
+        total_output_tokens,
+        tokens_per_sec,
+        cost_usd,
+        api_calls,
+    );
 
     finalize_assistant_message(
         app,
@@ -535,6 +828,12 @@ async fn execute_api_loop(
         full_reasoning,
         tool_traces,
         routine_id,
+        Some(model.to_string()),
+        Some(provider.name.clone()),
+        Some(total_input_tokens),
+        Some(total_output_tokens),
+        Some(tokens_per_sec),
+        Some(cost_usd),
     )
 }
 
@@ -550,6 +849,7 @@ async fn execute_agy_loop(
     permission_mode: &str,
     user_text: &str,
     memories: &[BotMemory],
+    todos: &[BotTodo],
     team_bots: &[Bot],
     routine_id: Option<String>,
     delegation: &DelegationContext,
@@ -565,11 +865,12 @@ async fn execute_agy_loop(
     };
 
     let mut current_prompt = if conv_id.is_none() {
-        build_agy_initial_prompt(bot, memories, team_bots, &incoming)
+        build_agy_initial_prompt(bot, memories, todos, team_bots, &incoming)
     } else {
         format!(
-            "[Team Roster Snapshot]\n{}\n\n{}",
+            "[Team Roster Snapshot]\n{}{}\n\n{}",
             format_team_roster(team_bots, &bot.id),
+            format_todos_section(todos),
             incoming
         )
     };
@@ -578,6 +879,9 @@ async fn execute_agy_loop(
     let mut full_reasoning = String::new();
     let mut all_traces: Vec<InlineToolTrace> = Vec::new();
     let max_steps = bot.max_steps.clamp(1, 8);
+    let mut total_in_tok: u64 = 0;
+    let mut total_out_tok: u64 = 0;
+    let mut last_tps: f64 = 0.0;
 
     for step in 0..max_steps {
         if *cancel_rx.borrow() {
@@ -608,7 +912,7 @@ async fn execute_agy_loop(
             if let Ok(conn) = state.db.lock() {
                 let _ = db::set_bot_agy_conversation_id(&conn, &bot.id, None);
             }
-            let fresh_prompt = build_agy_initial_prompt(bot, memories, team_bots, &incoming);
+            let fresh_prompt = build_agy_initial_prompt(bot, memories, todos, team_bots, &incoming);
             outcome = agy::run_agy_prompt(
                 app,
                 state,
@@ -646,6 +950,14 @@ async fn execute_agy_loop(
             if let Ok(conn) = state.db.lock() {
                 let _ = db::set_bot_agy_conversation_id(&conn, &bot.id, Some(&new_cid));
             }
+        }
+
+        if res.input_tokens > 0 {
+            total_in_tok = res.input_tokens;
+        }
+        total_out_tok += res.output_tokens;
+        if res.tokens_per_sec > 0.0 {
+            last_tps = (res.tokens_per_sec * 10.0).round() / 10.0;
         }
 
         if !res.reasoning.is_empty() {
@@ -686,6 +998,7 @@ async fn execute_agy_loop(
                     | "read_bot_chat"
                     | "save_memory"
                     | "delete_memory"
+                    | "update_todos"
             ) {
                 continue;
             }
@@ -721,6 +1034,19 @@ async fn execute_agy_loop(
         );
     }
 
+    let used_model = model.unwrap_or("agy-default").to_string();
+    record_session_metrics(
+        app,
+        state,
+        &bot.id,
+        &used_model,
+        total_in_tok,
+        total_out_tok,
+        last_tps,
+        0.0,
+        0,
+    );
+
     finalize_assistant_message(
         app,
         state,
@@ -730,12 +1056,56 @@ async fn execute_agy_loop(
         full_reasoning,
         all_traces,
         routine_id,
+        Some(used_model),
+        Some("AGY CLI".into()),
+        Some(total_in_tok),
+        Some(total_out_tok),
+        Some(last_tps),
+        Some(0.0),
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_session_metrics(
+    app: &AppHandle,
+    state: &AppState,
+    bot_id: &str,
+    model: &str,
+    input_tokens: u64,
+    output_tokens: u64,
+    tokens_per_sec: f64,
+    cost_usd: f64,
+    api_calls: u64,
+) {
+    let ctx_window = pricing::estimate_context_window(model);
+    let snapshot = {
+        let Ok(mut m) = state.session_metrics.lock() else {
+            return;
+        };
+        if api_calls > 0 {
+            m.total_api_cost_usd += cost_usd;
+            m.total_input_tokens += input_tokens;
+            m.total_output_tokens += output_tokens;
+            m.api_requests += api_calls;
+        }
+        m.bot_context.insert(
+            bot_id.to_string(),
+            BotContextStats {
+                context_tokens: input_tokens + output_tokens,
+                context_window: ctx_window,
+                last_tokens_per_sec: tokens_per_sec,
+                last_model: model.to_string(),
+            },
+        );
+        m.clone()
+    };
+    let _ = app.emit("session:metrics", &snapshot);
 }
 
 fn build_agy_initial_prompt(
     bot: &Bot,
     memories: &[BotMemory],
+    todos: &[BotTodo],
     team_bots: &[Bot],
     incoming: &str,
 ) -> String {
@@ -748,6 +1118,10 @@ fn build_agy_initial_prompt(
         bot.workspace_dir,
         format_team_roster(team_bots, &bot.id)
     );
+
+    if !todos.is_empty() {
+        prompt.push_str(&format_todos_section(todos));
+    }
 
     if !memories.is_empty() {
         prompt.push_str("\n\n[Persistent Memory]");
@@ -763,13 +1137,17 @@ fn build_agy_initial_prompt(
         "read_bot_chat",
         "save_memory",
         "delete_memory",
+        "update_todos",
     ]
     .into_iter()
     .filter(|t| bot.enabled_tools.iter().any(|x| x == t))
     .collect();
 
     if !enabled_michi.is_empty() {
-        prompt.push_str("\n\n[Michi Bot Team & Memory Protocol]\nTo run Michi Bot team or memory actions, output a fenced block like:\n```michi-action\n{\"tool\":\"message_bot\",\"args\":{\"bot\":\"Name\",\"message\":\"Task\"}}\n```\nAvailable Michi actions:");
+        prompt.push_str("\n\n[Michi Bot Team, Memory & Goal Protocol]\nFor multi-step tasks, design your goals first via `update_todos`, mark them `in_progress` and `done` as you progress. To run Michi Bot actions, output a fenced block:\n```michi-action\n{\"tool\":\"update_todos\",\"args\":{\"todos\":[{\"title\":\"Step 1\",\"status\":\"in_progress\"}]}}\n```\nAvailable Michi actions:");
+        if enabled_michi.contains(&"update_todos") {
+            prompt.push_str("\n- update_todos: {\"todos\":[{\"title\":\"...\",\"status\":\"pending|in_progress|done|failed\"}]}");
+        }
         if enabled_michi.contains(&"list_bots") {
             prompt.push_str("\n- list_bots: {}");
         }
@@ -953,6 +1331,12 @@ fn finalize_assistant_message(
     full_reasoning: String,
     tool_traces: Vec<InlineToolTrace>,
     routine_id: Option<String>,
+    model_used: Option<String>,
+    provider_used: Option<String>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    tokens_per_sec: Option<f64>,
+    cost_usd: Option<f64>,
 ) -> Result<ChatMessage, String> {
     if full_content.trim().is_empty() && !tool_traces.is_empty() {
         full_content = "Completed the requested actions.".into();
@@ -979,6 +1363,13 @@ fn finalize_assistant_message(
         routine_id,
         sender_bot_id: None,
         sender_bot_name: None,
+        attachments_json: None,
+        model_used,
+        provider_used,
+        input_tokens,
+        output_tokens,
+        tokens_per_sec,
+        cost_usd,
     };
 
     {

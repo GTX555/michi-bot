@@ -54,9 +54,18 @@ fn build_gemini_contents(messages: &[LlmMessage]) -> Vec<Value> {
                 i += 1;
             }
             _ => {
+                let mut parts = vec![json!({ "text": msg.content })];
+                for att in &msg.attachments {
+                    parts.push(json!({
+                        "inlineData": {
+                            "mimeType": att.mime_type,
+                            "data": att.data_base64
+                        }
+                    }));
+                }
                 out.push(json!({
                     "role": "user",
-                    "parts": [{ "text": msg.content }]
+                    "parts": parts
                 }));
                 i += 1;
             }
@@ -165,6 +174,20 @@ fn parse_gemini_sse_chunk(
             .and_then(|m| m.as_str())
             .unwrap_or("Gemini API error");
         return Err(msg.to_string());
+    }
+
+    if let Some(um) = val.get("usageMetadata") {
+        let in_tok = um.get("promptTokenCount").and_then(|v| v.as_u64()).unwrap_or(0);
+        let out_tok = um
+            .get("candidatesTokenCount")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        if in_tok > 0 || out_tok > 0 {
+            let _ = tx.send(LlmStreamEvent::Usage {
+                input_tokens: in_tok,
+                output_tokens: out_tok,
+            });
+        }
     }
 
     let Some(parts) = val

@@ -61,10 +61,29 @@ fn build_openai_messages(system_prompt: &str, messages: &[LlmMessage]) -> Vec<Va
                 }));
             }
             _ => {
-                out.push(json!({
-                    "role": "user",
-                    "content": msg.content
-                }));
+                if msg.attachments.is_empty() {
+                    out.push(json!({
+                        "role": "user",
+                        "content": msg.content
+                    }));
+                } else {
+                    let mut parts = vec![json!({
+                        "type": "text",
+                        "text": msg.content
+                    })];
+                    for att in &msg.attachments {
+                        parts.push(json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!("data:{};base64,{}", att.mime_type, att.data_base64)
+                            }
+                        }));
+                    }
+                    out.push(json!({
+                        "role": "user",
+                        "content": parts
+                    }));
+                }
             }
         }
     }
@@ -91,6 +110,10 @@ pub async fn stream_chat(
         "temperature": temperature,
         "stream": true
     });
+
+    if matches!(provider.kind.as_str(), "openai" | "xai" | "openrouter") {
+        body["stream_options"] = json!({ "include_usage": true });
+    }
 
     if !tools.is_empty() {
         let tool_defs: Vec<Value> = tools
@@ -185,6 +208,20 @@ fn parse_openai_sse_chunk(
             .and_then(|m| m.as_str())
             .unwrap_or("Unknown API error");
         return Err(msg.to_string());
+    }
+
+    if let Some(usage) = val.get("usage") {
+        let in_tok = usage.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let out_tok = usage
+            .get("completion_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        if in_tok > 0 || out_tok > 0 {
+            let _ = tx.send(LlmStreamEvent::Usage {
+                input_tokens: in_tok,
+                output_tokens: out_tok,
+            });
+        }
     }
 
     let Some(choices) = val.get("choices").and_then(|c| c.as_array()) else {

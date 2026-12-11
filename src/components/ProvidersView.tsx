@@ -15,6 +15,7 @@ import type {
   ProviderConfig,
 } from "../types";
 import { api } from "../lib/api";
+import { ModelLogo } from "../lib/modelLogos";
 
 interface ProvidersViewProps {
   providers: ProviderConfig[];
@@ -185,6 +186,16 @@ export const ProvidersView: React.FC<ProvidersViewProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <ModelLogo providerKind={p.kind} size={15} />
+                      </span>
                       <input
                         type="text"
                         value={draft.name}
