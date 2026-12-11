@@ -13,7 +13,6 @@ import {
   Check,
   X,
   Brain,
-  Wrench,
   Clock,
   Paperclip,
   Search,
@@ -27,6 +26,13 @@ import {
   CheckCircle2,
   AlertCircle,
   Upload,
+  Globe,
+  Slash,
+  Code2,
+  FileCode2,
+  Sparkles,
+  Minimize2,
+  Maximize2,
 } from "lucide-react";
 import type {
   AgyCliStatus,
@@ -34,8 +40,10 @@ import type {
   Bot,
   BotTodo,
   ChatMessage,
+  CustomCommand,
   InlineToolTrace,
   PendingApproval,
+  ProducedFile,
   ProviderConfig,
   RightPanelMode,
   StoredAttachment,
@@ -43,14 +51,25 @@ import type {
 } from "../types";
 import { BotAvatar } from "../lib/avatars";
 import { ModelLogo } from "../lib/modelLogos";
+import {
+  EFFORT_LEVELS,
+  formatEffortLabel,
+  groupAgyModels,
+  parseModelEffort,
+  resolveVariantForEffort,
+  type EffortLevel,
+} from "../lib/modelGroups";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { BUILTIN_SLASH_COMMANDS } from "./SlashCommandsModal";
 import { api } from "../lib/api";
 
 export interface LiveStreamState {
   botId: string;
   content: string;
   reasoning: string;
+  progressNotes: string[];
   traces: InlineToolTrace[];
+  startedAt: number;
 }
 
 interface ChatPaneProps {
@@ -61,11 +80,13 @@ interface ChatPaneProps {
   liveStream: LiveStreamState | null;
   pendingApprovals: PendingApproval[];
   providers: ProviderConfig[];
+  customCommands: CustomCommand[];
   defaultProviderId: string | null;
   defaultModel: string | null;
   engineMode: "api" | "agy" | string;
   agyStatus: AgyCliStatus | null;
   agyDefaultModel: string | null;
+  agyEffort: string | null;
   hasConfiguredProvider: boolean;
   rightPanel: RightPanelMode;
   errorBanner: string | null;
@@ -73,14 +94,21 @@ interface ChatPaneProps {
   onSendMessage: (text: string, attachments?: AttachmentUpload[]) => void;
   onStopRun: () => void;
   onClearChat: () => void;
-  onClearTodos: () => void;
   onResolveApproval: (id: string, decision: "approve" | "approve_session" | "reject") => void;
   onToggleRightPanel: (mode: RightPanelMode) => void;
-  onQuickSwitchModel: (providerId: string | null, model: string | null) => void;
+  onQuickSwitchModel: (
+    providerId: string | null,
+    model: string | null,
+    reasoningEffort?: string | null
+  ) => void;
   onSelectBot: (botId: string) => void;
   onRefreshAgy: () => void;
   onOpenProviders: () => void;
   onOpenSettings: () => void;
+  onOpenSlashCommands: () => void;
+  onRunBuiltinSlashCommand: (name: string, args: string) => void;
+  onOpenPreviewUrl: (url: string) => void;
+  onOpenPreviewFile: (relativePath: string) => void;
 }
 
 function parseTraces(raw?: string | null): InlineToolTrace[] {
@@ -174,138 +202,294 @@ async function fileToAttachmentUpload(file: File): Promise<AttachmentUpload> {
   };
 }
 
-const ToolTracesAccordion: React.FC<{ traces: InlineToolTrace[] }> = ({ traces }) => {
-  const [expanded, setExpanded] = useState(false);
-  if (traces.length === 0) return null;
+function parseProducedFiles(msg: ChatMessage, traces: InlineToolTrace[]): ProducedFile[] {
+  const byPath = new Map<string, ProducedFile>();
+  if (msg.producedFilesJson) {
+    try {
+      const arr = JSON.parse(msg.producedFilesJson);
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          if (item && typeof item.relativePath === "string") {
+            byPath.set(item.relativePath, item as ProducedFile);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  for (const t of traces) {
+    if (t.toolName === "write_file" && t.status === "completed") {
+      try {
+        const parsed = JSON.parse(t.argumentsJson);
+        if (typeof parsed?.path === "string" && parsed.path.trim()) {
+          const clean = parsed.path.trim().replace(/\\/g, "/");
+          if (!byPath.has(clean)) {
+            const name = clean.split("/").pop() || clean;
+            const ext = (name.split(".").pop() || "").toLowerCase();
+            const kind =
+              ext === "html" || ext === "htm"
+                ? "html"
+                : ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)
+                ? "image"
+                : ext === "md" || ext === "mdx"
+                ? "markdown"
+                : ext === "pdf"
+                ? "pdf"
+                : "file";
+            byPath.set(clean, { relativePath: clean, name, sizeBytes: 0, kind });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return Array.from(byPath.values());
+}
 
-  const summary = traces.map((t) => t.toolName).join(" → ");
-  const hasErr = traces.some((t) => t.status === "error" || t.status === "rejected");
+function friendlyToolLabel(t: InlineToolTrace): string {
+  try {
+    const a = JSON.parse(t.argumentsJson || "{}");
+    switch (t.toolName) {
+      case "list_files":
+        return `Listing files in ${a.path || "."}`;
+      case "read_file":
+        return `Reading ${a.path || "file"}`;
+      case "write_file":
+        return `Writing ${a.path || "file"}`;
+      case "delete_file":
+        return `Deleting ${a.path || "file"}`;
+      case "run_command":
+        return `Running PowerShell command`;
+      case "web_fetch":
+        return `Fetching ${String(a.url || "page").slice(0, 48)}`;
+      case "web_search":
+        return `Searching web for "${a.query || ""}"`;
+      case "update_todos":
+        return "Updating To-Do goals";
+      case "list_bots":
+        return "Inspecting bot team roster";
+      case "create_bot":
+        return `Spawning teammate ${a.name || ""}`;
+      case "message_bot":
+        return `Collaborating with ${a.bot || "teammate"}`;
+      case "read_bot_chat":
+        return `Reading ${a.bot || "teammate"} chat`;
+      case "save_memory":
+        return `Saving memory "${a.key || ""}"`;
+      case "gmail_search":
+        return `Searching Gmail (${a.query || ""})`;
+      case "gmail_read":
+        return "Reading Gmail email";
+      case "gmail_send":
+        return `Sending email to ${a.to || ""}`;
+      case "gcal_list_events":
+        return "Checking Google Calendar";
+      case "gcal_create_event":
+        return `Scheduling "${a.summary || "event"}"`;
+      case "github_list_repos":
+        return "Listing GitHub repositories";
+      case "github_list_issues":
+        return `Checking GitHub issues (${a.repo || ""})`;
+      case "github_create_issue":
+        return `Opening GitHub issue (${a.repo || ""})`;
+      case "notion_search":
+        return `Searching Notion (${a.query || ""})`;
+      case "notion_read_page":
+        return "Reading Notion page";
+      case "slack_post_message":
+        return `Posting to Slack ${a.channel || ""}`;
+      case "discord_send_message":
+        return "Posting to Discord";
+      case "linear_list_issues":
+        return "Checking Linear issues";
+      case "custom_http_call":
+        return `Calling ${a.method || "HTTP"} ${a.path || ""}`;
+      default:
+        return t.toolName;
+    }
+  } catch {
+    return t.toolName;
+  }
+}
+
+const FileKindIcon: React.FC<{ kind: string }> = ({ kind }) => {
+  switch (kind) {
+    case "html":
+      return <Globe className="h-3.5 w-3.5" />;
+    case "image":
+      return <ImageIcon className="h-3.5 w-3.5" />;
+    case "code":
+      return <Code2 className="h-3.5 w-3.5" />;
+    case "markdown":
+      return <FileCode2 className="h-3.5 w-3.5" />;
+    default:
+      return <FileText className="h-3.5 w-3.5" />;
+  }
+};
+
+const HarnessProgressDrawer: React.FC<{
+  reasoning?: string | null;
+  progressNotes?: string[];
+  traces: InlineToolTrace[];
+  isLive?: boolean;
+  startedAt?: number;
+  status?: string;
+}> = ({ reasoning, progressNotes = [], traces, isLive = false, startedAt, status }) => {
+  const [expanded, setExpanded] = useState(isLive);
+  const [showRawTraceId, setShowRawTraceId] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    setExpanded(isLive);
+  }, [isLive]);
+
+  useEffect(() => {
+    if (!isLive || !startedAt) return;
+    const update = () => setElapsedSec(Math.max(1, Math.floor((Date.now() - startedAt) / 1000)));
+    update();
+    const t = setInterval(update, 500);
+    return () => clearInterval(t);
+  }, [isLive, startedAt]);
+
+  const hasReasoning = Boolean(reasoning && reasoning.trim());
+  const hasNotes = progressNotes.length > 0;
+  if (!isLive && !hasReasoning && !hasNotes && traces.length === 0) return null;
+
+  const runningTrace = [...traces].reverse().find((t) => t.status === "running");
+  const totalDurMs = traces.reduce((acc, t) => acc + (t.durationMs || 0), 0);
+
+  const summaryText = isLive
+    ? runningTrace
+      ? friendlyToolLabel(runningTrace)
+      : status === "awaiting_approval"
+      ? "Waiting for approval..."
+      : traces.length > 0
+      ? `Worked through ${traces.length} step${traces.length === 1 ? "" : "s"} · Thinking...`
+      : "Thinking..."
+    : traces.length > 0
+    ? `Completed in ${traces.length} action${traces.length === 1 ? "" : "s"}${
+        totalDurMs > 0 ? ` · ${(totalDurMs / 1000).toFixed(1)}s` : ""
+      }${hasReasoning ? " · Thought" : ""}`
+    : "Thought process";
 
   return (
     <div
-      className="mb-2.5 overflow-hidden rounded-xl border"
+      className="overflow-hidden rounded-xl border"
       style={{
         backgroundColor: "var(--bg-app)",
-        borderColor: "var(--border-subtle)",
+        borderColor: isLive ? "var(--border-strong)" : "var(--border-subtle)",
       }}
     >
       <button
+        type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="btn-ghost flex w-full items-center justify-between px-3 py-1.5 text-left text-xs"
+        className="btn-ghost flex w-full items-center justify-between px-3 py-1.5 text-left text-[11.5px]"
       >
         <span className="flex min-w-0 items-center gap-2">
-          <Wrench
-            className={`h-3.5 w-3.5 shrink-0 ${
-              hasErr ? "text-amber-400" : "text-[var(--text-secondary)]"
-            }`}
-          />
-          <span className="font-medium" style={{ color: "var(--text-primary)" }}>
-            Ran {traces.length} {traces.length === 1 ? "action" : "actions"}:
-          </span>
-          <span className="truncate font-mono text-[11px]" style={{ color: "var(--text-secondary)" }}>
-            {summary}
+          {isLive ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: "var(--text-primary)" }} />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+          )}
+          <span className="truncate font-medium" style={{ color: isLive ? "var(--text-primary)" : "var(--text-secondary)" }}>
+            {summaryText}
           </span>
         </span>
-        {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
-        )}
+        <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+          {isLive && elapsedSec > 0 && <span>{elapsedSec}s</span>}
+          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        </span>
       </button>
 
       {expanded && (
         <div
-          className="animate-fade-in space-y-2 border-t p-2.5"
+          className="animate-fade-in space-y-2 border-t px-3 py-2.5 text-xs"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          {traces.map((t) => (
+          {traces.length > 0 && (
+            <div className="space-y-1">
+              {traces.map((t) => {
+                const showRaw = showRawTraceId === t.id;
+                return (
+                  <div key={t.id} className="rounded-lg border px-2.5 py-1.5" style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowRawTraceId(showRaw ? null : t.id)}
+                      className="flex w-full items-center justify-between text-left"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        {t.status === "running" ? (
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                        ) : t.status === "error" || t.status === "rejected" ? (
+                          <AlertCircle className="h-3 w-3 shrink-0 text-amber-400" />
+                        ) : (
+                          <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                        )}
+                        <span className="truncate text-[11.5px]" style={{ color: "var(--text-primary)" }}>
+                          {friendlyToolLabel(t)}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                        {t.durationMs > 0 ? `${t.durationMs}ms` : t.status}
+                      </span>
+                    </button>
+                    {showRaw && (
+                      <div className="mt-2 space-y-1.5 border-t pt-1.5" style={{ borderColor: "var(--border-subtle)" }}>
+                        <div className="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                          {t.toolName}
+                        </div>
+                        <pre className="max-h-24 overflow-auto rounded p-1.5 font-mono text-[10.5px]" style={{ backgroundColor: "var(--code-bg)", color: "var(--text-secondary)" }}>
+                          {t.argumentsJson}
+                        </pre>
+                        {t.output && (
+                          <pre className="max-h-32 overflow-auto rounded p-1.5 font-mono text-[10.5px] whitespace-pre-wrap" style={{ backgroundColor: "var(--code-bg)", color: "var(--text-primary)" }}>
+                            {t.output}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {progressNotes.length > 0 && (
+            <div className="space-y-1">
+              {progressNotes.map((note, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg border px-2.5 py-1.5 text-[11px] whitespace-pre-wrap"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {note}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {hasReasoning && (
             <div
-              key={t.id}
-              className="rounded-lg border p-2.5 text-xs"
+              className="max-h-48 overflow-auto rounded-lg border p-2.5 text-[11px] whitespace-pre-wrap"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
               }}
             >
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="font-mono font-semibold" style={{ color: "var(--text-primary)" }}>
-                  {t.toolName}
-                </span>
-                <div className="flex items-center gap-2 text-[11px]">
-                  <span style={{ color: "var(--text-muted)" }}>{t.durationMs}ms</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-medium ${
-                      t.status === "completed"
-                        ? "bg-emerald-500/15 text-emerald-400"
-                        : t.status === "rejected"
-                        ? "bg-amber-500/15 text-amber-400"
-                        : t.status === "error"
-                        ? "bg-rose-500/15 text-rose-400"
-                        : "bg-white/10 text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {t.status}
-                  </span>
-                </div>
+              <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                <Brain className="h-3 w-3" />
+                <span>Reasoning &amp; Working Notes</span>
               </div>
-              <pre
-                className="mb-1.5 max-h-28 overflow-auto rounded p-2 font-mono text-[11px]"
-                style={{
-                  backgroundColor: "var(--code-bg)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {t.argumentsJson}
-              </pre>
-              {t.output && (
-                <pre
-                  className="max-h-40 overflow-auto rounded p-2 font-mono text-[11px] whitespace-pre-wrap"
-                  style={{
-                    backgroundColor: "var(--code-bg)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {t.output}
-                </pre>
-              )}
+              {reasoning}
             </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
-
-const ReasoningAccordion: React.FC<{ reasoning: string }> = ({ reasoning }) => {
-  const [open, setOpen] = useState(false);
-  if (!reasoning.trim()) return null;
-  return (
-    <div
-      className="mb-2.5 overflow-hidden rounded-xl border"
-      style={{
-        backgroundColor: "var(--bg-app)",
-        borderColor: "var(--border-subtle)",
-      }}
-    >
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="btn-ghost flex w-full items-center justify-between px-3 py-1.5 text-xs"
-      >
-        <span className="flex items-center gap-1.5">
-          <Brain className="h-3.5 w-3.5" />
-          <span>Reasoning</span>
-        </span>
-        {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-      </button>
-      {open && (
-        <div
-          className="animate-fade-in max-h-48 overflow-auto border-t px-3 py-2 text-xs whitespace-pre-wrap"
-          style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
-        >
-          {reasoning}
+          )}
         </div>
       )}
     </div>
@@ -315,9 +499,13 @@ const ReasoningAccordion: React.FC<{ reasoning: string }> = ({ reasoning }) => {
 const AssistantResultCard: React.FC<{
   bot: Bot;
   msg: ChatMessage;
-}> = ({ bot, msg }) => {
+  onOpenUrl: (url: string) => void;
+  onOpenFile: (relativePath: string) => void;
+}> = ({ bot, msg, onOpenUrl, onOpenFile }) => {
   const [copied, setCopied] = useState(false);
-  const traces = parseTraces(msg.toolCallsJson);
+  const traces = useMemo(() => parseTraces(msg.toolCallsJson), [msg.toolCallsJson]);
+  const files = useMemo(() => parseProducedFiles(msg, traces), [msg, traces]);
+  const knownFiles = useMemo(() => files.map((f) => f.relativePath), [files]);
 
   const handleCopy = async () => {
     try {
@@ -333,14 +521,14 @@ const AssistantResultCard: React.FC<{
 
   return (
     <div className="animate-message space-y-2">
-      {(msg.reasoning || traces.length > 0) && (
-        <div className="pl-1">
-          {msg.reasoning && <ReasoningAccordion reasoning={msg.reasoning} />}
-          <ToolTracesAccordion traces={traces} />
-        </div>
-      )}
+      {/* Auto-collapsed Harness Progress Pill (Reasoning + Tool Actions) */}
+      <HarnessProgressDrawer
+        reasoning={msg.reasoning}
+        traces={traces}
+        isLive={false}
+      />
 
-      {/* Elevated Stand-Out Result Card */}
+      {/* Crisp Elevated Final Answer Card */}
       <div
         className="group overflow-hidden rounded-2xl border shadow-sm transition-colors hover:border-[var(--border-strong)]"
         style={{
@@ -355,7 +543,7 @@ const AssistantResultCard: React.FC<{
             borderColor: "var(--border-subtle)",
           }}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
             <BotAvatar shape={bot.avatarShape} size="xs" />
             <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
               {bot.name}
@@ -370,12 +558,12 @@ const AssistantResultCard: React.FC<{
                 }}
               >
                 <ModelLogo model={msg.modelUsed} providerKind={msg.providerUsed} size={10} />
-                <span className="truncate max-w-[160px]">{msg.modelUsed}</span>
+                <span className="max-w-[160px] truncate">{msg.modelUsed}</span>
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex shrink-0 items-center gap-2.5">
             {totalTok > 0 && (
               <span className="hidden font-mono text-[10px] sm:inline" style={{ color: "var(--text-muted)" }}>
                 {msg.tokensPerSec && msg.tokensPerSec > 0 ? `${msg.tokensPerSec.toFixed(1)} tok/s · ` : ""}
@@ -404,8 +592,40 @@ const AssistantResultCard: React.FC<{
         </div>
 
         <div className="px-4 py-3.5">
-          <MarkdownMessage content={msg.content} />
+          <MarkdownMessage
+            content={msg.content}
+            knownFiles={knownFiles}
+            onOpenUrl={onOpenUrl}
+            onOpenFile={onOpenFile}
+          />
         </div>
+
+        {/* Clickable Produced File Artifacts Bar -> opens Right Sidebar Preview */}
+        {files.length > 0 && (
+          <div
+            className="flex flex-wrap items-center gap-1.5 border-t px-4 py-2"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <span className="mr-1 text-[10.5px] font-medium uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+              Files:
+            </span>
+            {files.map((f) => (
+              <button
+                key={f.relativePath}
+                type="button"
+                onClick={() => onOpenFile(f.relativePath)}
+                title={`Preview ${f.relativePath} in right sidebar`}
+                className="btn-secondary flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px]"
+              >
+                <FileKindIcon kind={f.kind} />
+                <span className="max-w-[180px] truncate font-mono">{f.relativePath}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -419,11 +639,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   liveStream,
   pendingApprovals,
   providers,
+  customCommands,
   defaultProviderId,
   defaultModel,
   engineMode,
   agyStatus,
   agyDefaultModel,
+  agyEffort,
   hasConfiguredProvider,
   rightPanel,
   errorBanner,
@@ -431,7 +653,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onSendMessage,
   onStopRun,
   onClearChat,
-  onClearTodos,
   onResolveApproval,
   onToggleRightPanel,
   onQuickSwitchModel,
@@ -439,6 +660,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onRefreshAgy,
   onOpenProviders,
   onOpenSettings,
+  onOpenSlashCommands,
+  onRunBuiltinSlashCommand,
+  onOpenPreviewUrl,
+  onOpenPreviewFile,
 }) => {
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<AttachmentUpload[]>([]);
@@ -449,6 +674,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const [modelSearch, setModelSearch] = useState("");
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
@@ -472,15 +698,34 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     return () => window.removeEventListener("mousedown", handleClickOutside);
   }, [showModelMenu]);
 
+  const groupedAgyFamilies = useMemo(
+    () => groupAgyModels(agyStatus?.models || []),
+    [agyStatus?.models]
+  );
+
   const resolvedModelInfo = useMemo(() => {
+    const parsedBotModel = parseModelEffort(bot.model);
+    const effectiveEff =
+      bot.reasoningEffort || parsedBotModel.effort || agyEffort || null;
+
     if (usingAgy) {
       const mdlId = bot.model || (!bot.providerId ? agyDefaultModel : null);
-      const found = agyStatus?.models.find((m) => m.id === mdlId);
+      const parsed = parseModelEffort(mdlId);
+      const grp = groupedAgyFamilies.find((g) => g.familyId === parsed.familyId);
+      const cleanLabel =
+        grp?.label ||
+        (agyStatus?.models.find((m) => m.id === mdlId)?.label || mdlId || "AGY Default").replace(
+          /\s*\((low|medium|high|xhigh|max)\)\s*$/i,
+          ""
+        );
       return {
         providerName: "AGY CLI",
         providerKind: "agy",
         modelId: mdlId || "agy",
-        modelName: found?.label || mdlId || "AGY Default",
+        familyId: grp?.familyId || parsed.familyId,
+        modelName: cleanLabel,
+        effort: parsed.effort || bot.reasoningEffort || agyEffort || null,
+        group: grp || null,
       };
     }
 
@@ -495,7 +740,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         providerName: "No Provider",
         providerKind: "generic",
         modelId: "",
+        familyId: "",
         modelName: "Configure API",
+        effort: effectiveEff,
+        group: null,
       };
     }
     const mdl =
@@ -508,9 +756,46 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       providerName: prov.name,
       providerKind: prov.kind,
       modelId: mdl,
+      familyId: mdl,
       modelName: mdl,
+      effort: effectiveEff,
+      group: null,
     };
-  }, [usingAgy, bot, agyDefaultModel, agyStatus, providers, defaultProviderId, defaultModel]);
+  }, [usingAgy, bot, agyDefaultModel, agyStatus, agyEffort, groupedAgyFamilies, providers, defaultProviderId, defaultModel]);
+
+  const slashMenuOpen = useMemo(() => {
+    if (!draft.startsWith("/")) return false;
+    const afterSlash = draft.slice(1);
+    return !afterSlash.includes(" ") && !afterSlash.includes("\n");
+  }, [draft]);
+
+  const slashSuggestions = useMemo(() => {
+    if (!slashMenuOpen) return [];
+    const q = draft.slice(1).toLowerCase();
+    const customItems = customCommands.map((c) => ({
+      id: `custom-${c.id}`,
+      name: c.name,
+      description: c.description || "Custom prompt shortcut",
+      usage: `/${c.name}`,
+      isCustom: true,
+      custom: c,
+    }));
+    const builtinItems = BUILTIN_SLASH_COMMANDS.map((b) => ({
+      id: `builtin-${b.name}`,
+      name: b.name,
+      description: b.description,
+      usage: b.usage,
+      isCustom: false,
+      custom: null as CustomCommand | null,
+    }));
+    return [...customItems, ...builtinItems].filter(
+      (item) => !q || item.name.toLowerCase().includes(q)
+    );
+  }, [slashMenuOpen, draft, customCommands]);
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashSuggestions.length, draft]);
 
   const botApprovals = useMemo(
     () => pendingApprovals.filter((a) => a.botId === bot.id),
@@ -546,10 +831,52 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     }
   };
 
+  const applySlashSelection = (item: (typeof slashSuggestions)[number]) => {
+    if (!item.isCustom && !item.usage.includes("[") && !item.usage.includes("high")) {
+      setDraft("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      onRunBuiltinSlashCommand(item.name, "");
+      return;
+    }
+    setDraft(`/${item.name} `);
+    textareaRef.current?.focus();
+  };
+
   const handleSubmit = () => {
     const trimmed = draft.trim();
     if ((!trimmed && attachments.length === 0) || isStreaming) return;
     const toSend = attachments;
+
+    if (trimmed.startsWith("/")) {
+      const withoutSlash = trimmed.slice(1);
+      const spaceIdx = withoutSlash.search(/\s/);
+      const cmdName = (spaceIdx === -1 ? withoutSlash : withoutSlash.slice(0, spaceIdx)).toLowerCase();
+      const cmdArgs = spaceIdx === -1 ? "" : withoutSlash.slice(spaceIdx + 1).trim();
+
+      const customMatch = customCommands.find((c) => c.name.toLowerCase() === cmdName);
+      if (customMatch) {
+        const expanded = customMatch.promptTemplate.includes("{{args}}")
+          ? customMatch.promptTemplate.replace(/\{\{args\}\}/g, cmdArgs)
+          : cmdArgs
+          ? `${customMatch.promptTemplate}\n\n${cmdArgs}`
+          : customMatch.promptTemplate;
+        setDraft("");
+        setAttachments([]);
+        if (textareaRef.current) textareaRef.current.style.height = "auto";
+        onSendMessage(expanded, toSend);
+        return;
+      }
+
+      const builtinMatch = BUILTIN_SLASH_COMMANDS.find((b) => b.name === cmdName);
+      if (builtinMatch) {
+        setDraft("");
+        setAttachments([]);
+        if (textareaRef.current) textareaRef.current.style.height = "auto";
+        onRunBuiltinSlashCommand(cmdName, cmdArgs);
+        return;
+      }
+    }
+
     setDraft("");
     setAttachments([]);
     if (textareaRef.current) {
@@ -559,8 +886,33 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashMenuOpen && slashSuggestions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const chosen = slashSuggestions[slashIndex];
+        if (chosen) applySlashSelection(chosen);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      if (slashMenuOpen && slashSuggestions.length > 0) {
+        const chosen = slashSuggestions[slashIndex];
+        if (chosen) {
+          applySlashSelection(chosen);
+          return;
+        }
+      }
       handleSubmit();
     }
   };
@@ -589,8 +941,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     setShowAttachMenu(false);
     textareaRef.current?.focus();
   };
-
-  const doneCount = todos.filter((t) => t.status === "done").length;
 
   return (
     <div
@@ -647,6 +997,22 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}
+
+          <button
+            onClick={() =>
+              onToggleRightPanel(rightPanel === "preview" ? "none" : "preview")
+            }
+            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${
+              rightPanel === "preview" ? "btn-secondary" : "btn-ghost"
+            }`}
+            style={{
+              borderColor:
+                rightPanel === "preview" ? "var(--border-strong)" : "var(--border-subtle)",
+            }}
+          >
+            <Globe className="h-3.5 w-3.5" />
+            <span>Preview</span>
+          </button>
 
           <button
             onClick={() =>
@@ -727,7 +1093,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 {bot.role}
               </p>
               <p className="mt-4 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-                Paste screenshots (<kbd className="font-mono">Ctrl+V</kbd>), drop files, or pick a model below.
+                Type <kbd className="font-mono">/</kbd> for commands, paste screenshots (<kbd className="font-mono">Ctrl+V</kbd>), or drop files.
               </p>
             </div>
           )}
@@ -763,9 +1129,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       <div className="flex flex-wrap justify-end gap-1.5">
                         {msgAtts.map((att) =>
                           att.isImage && att.thumbnailDataUrl ? (
-                            <div
+                            <button
                               key={att.id}
-                              className="overflow-hidden rounded-xl border"
+                              type="button"
+                              onClick={() => onOpenPreviewFile(att.relativePath)}
+                              title={`Preview ${att.name}`}
+                              className="overflow-hidden rounded-xl border transition-opacity hover:opacity-90"
                               style={{ borderColor: "var(--border-strong)" }}
                             >
                               <img
@@ -773,119 +1142,116 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                 alt={att.name}
                                 className="max-h-36 max-w-[200px] object-cover"
                               />
-                            </div>
+                            </button>
                           ) : (
-                            <div
+                            <button
                               key={att.id}
-                              className="flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px]"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: "var(--border-subtle)",
-                                color: "var(--text-secondary)",
-                              }}
+                              type="button"
+                              onClick={() => onOpenPreviewFile(att.relativePath)}
+                              title={`Preview ${att.name}`}
+                              className="btn-secondary flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px]"
+                              style={{ color: "var(--text-secondary)" }}
                             >
                               <FileText className="h-3.5 w-3.5" />
                               <span className="max-w-[160px] truncate font-mono">{att.name}</span>
-                            </div>
+                            </button>
                           )
                         )}
                       </div>
                     )}
                     <div
-                      className="rounded-2xl rounded-br-sm border px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap"
+                      className="rounded-2xl rounded-br-sm border px-4 py-2.5"
                       style={{
                         backgroundColor: "var(--bg-elevated)",
                         borderColor: "var(--border-subtle)",
                         color: "var(--text-primary)",
                       }}
                     >
-                      {msg.content}
+                      <MarkdownMessage
+                        content={msg.content}
+                        compact
+                        onOpenUrl={onOpenPreviewUrl}
+                        onOpenFile={onOpenPreviewFile}
+                      />
                     </div>
                   </div>
                 </div>
               );
             }
 
-            return <AssistantResultCard key={msg.id} bot={bot} msg={msg} />;
+            return (
+              <AssistantResultCard
+                key={msg.id}
+                bot={bot}
+                msg={msg}
+                onOpenUrl={onOpenPreviewUrl}
+                onOpenFile={onOpenPreviewFile}
+              />
+            );
           })}
 
-          {/* Active Live Streaming Result Card */}
+          {/* Harness Streaming Progress FIRST, then emerging clean answer card */}
           {liveStream && liveStream.botId === bot.id && (
-            <div className="animate-message space-y-2">
-              {(liveStream.reasoning || liveStream.traces.length > 0) && (
-                <div className="pl-1">
-                  {liveStream.reasoning && (
-                    <ReasoningAccordion reasoning={liveStream.reasoning} />
-                  )}
-                  <ToolTracesAccordion traces={liveStream.traces} />
-                </div>
-              )}
+            <div className="animate-message space-y-2.5">
+              <HarnessProgressDrawer
+                reasoning={liveStream.reasoning}
+                progressNotes={liveStream.progressNotes}
+                traces={liveStream.traces}
+                isLive={true}
+                startedAt={liveStream.startedAt}
+                status={bot.status}
+              />
 
-              <div
-                className="overflow-hidden rounded-2xl border"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-strong)",
-                }}
-              >
+              {liveStream.content.trim().length > 0 && (
                 <div
-                  className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
+                  className="overflow-hidden rounded-2xl border"
                   style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-strong)",
                   }}
                 >
-                  <div className="flex items-center gap-2">
-                    <BotAvatar shape={bot.avatarShape} size="xs" status={bot.status} />
-                    <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
-                      {bot.name}
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px]"
-                      style={{
-                        backgroundColor: "var(--bg-app)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <ModelLogo
-                        model={resolvedModelInfo.modelId}
-                        providerKind={resolvedModelInfo.providerKind}
-                        size={10}
-                      />
-                      <span>{resolvedModelInfo.modelName}</span>
-                    </span>
-                  </div>
-                  <span className="font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                    {bot.status === "awaiting_approval"
-                      ? "awaiting approval"
-                      : bot.status === "running"
-                      ? "running tool..."
-                      : "streaming..."}
-                  </span>
-                </div>
-
-                <div className="px-4 py-3.5">
-                  {liveStream.content ? (
-                    <MarkdownMessage content={liveStream.content} />
-                  ) : (
-                    <div className="flex items-center gap-2.5 py-1 text-xs" style={{ color: "var(--text-muted)" }}>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "0ms" }} />
-                        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "160ms" }} />
-                        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "320ms" }} />
+                  <div
+                    className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <BotAvatar shape={bot.avatarShape} size="xs" status={bot.status} />
+                      <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                        {bot.name}
                       </span>
-                      <span>
-                        {bot.status === "awaiting_approval"
-                          ? "Waiting for your approval..."
-                          : bot.status === "running"
-                          ? "Executing tool..."
-                          : "Thinking..."}
+                      <span
+                        className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px]"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <ModelLogo
+                          model={resolvedModelInfo.modelId}
+                          providerKind={resolvedModelInfo.providerKind}
+                          size={10}
+                        />
+                        <span>{resolvedModelInfo.modelName}</span>
                       </span>
                     </div>
-                  )}
+                    <span className="font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                      writing answer...
+                    </span>
+                  </div>
+
+                  <div className="px-4 py-3.5">
+                    <MarkdownMessage
+                      content={liveStream.content}
+                      onOpenUrl={onOpenPreviewUrl}
+                      onOpenFile={onOpenPreviewFile}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -943,83 +1309,96 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       </div>
 
-      {/* Live Goal / To-Do Strip above Composer */}
-      {todos.length > 0 && (
-        <div className="shrink-0 px-4 pb-1.5">
-          <div
-            className="animate-slide-up mx-auto max-w-3xl overflow-hidden rounded-xl border text-xs"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <div className="flex items-center justify-between px-3 py-1.5">
+      {/* Live Goal / To-Do Strip above Composer (Minimize-only, no X dismiss) */}
+      {todos.length > 0 && (() => {
+        const doneCount = todos.filter((t) => t.status === "done").length;
+        const activeGoal = todos.find((t) => t.status === "in_progress");
+        return (
+          <div className="shrink-0 px-4 pb-1.5">
+            <div
+              className="animate-slide-up mx-auto max-w-3xl overflow-hidden rounded-xl border text-xs"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
               <button
+                type="button"
                 onClick={() => setTodosExpanded((v) => !v)}
-                className="flex items-center gap-2 font-medium"
-                style={{ color: "var(--text-primary)" }}
+                className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
-                <ListChecks className="h-3.5 w-3.5" style={{ color: "var(--text-secondary)" }} />
-                <span>
-                  Goals ({doneCount}/{todos.length})
-                </span>
-                <div
-                  className="h-1.5 w-16 overflow-hidden rounded-full"
-                  style={{ backgroundColor: "var(--bg-elevated)" }}
-                >
+                <span className="flex min-w-0 items-center gap-2 font-medium" style={{ color: "var(--text-primary)" }}>
+                  <ListChecks className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                  <span className="shrink-0">
+                    Goals ({doneCount}/{todos.length})
+                  </span>
                   <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.round((doneCount / todos.length) * 100)}%`,
-                      backgroundColor: "var(--text-primary)",
-                    }}
-                  />
-                </div>
-                {todosExpanded ? (
-                  <ChevronDown className="h-3 w-3" style={{ color: "var(--text-muted)" }} />
-                ) : (
-                  <ChevronRight className="h-3 w-3" style={{ color: "var(--text-muted)" }} />
-                )}
-              </button>
-
-              <button
-                onClick={onClearTodos}
-                title="Clear goals"
-                className="btn-ghost rounded p-0.5 text-[11px]"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-
-            {todosExpanded && (
-              <div
-                className="max-h-36 space-y-1 overflow-y-auto border-t px-3 py-2"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                {todos.map((t) => (
-                  <div key={t.id} className="flex items-center gap-2 text-[11.5px]">
-                    {t.status === "done" ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                    ) : t.status === "in_progress" ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: "var(--text-primary)" }} />
-                    ) : t.status === "failed" ? (
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                    ) : (
-                      <Circle className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
-                    )}
-                    <span
-                      className={t.status === "done" ? "line-through opacity-60" : ""}
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {t.title}
-                    </span>
+                    className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full"
+                    style={{ backgroundColor: "var(--bg-elevated)" }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.round((doneCount / todos.length) * 100)}%`,
+                        backgroundColor: "var(--text-primary)",
+                      }}
+                    />
                   </div>
-                ))}
-              </div>
-            )}
+                  {!todosExpanded && activeGoal && (
+                    <span className="truncate text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      · {activeGoal.title}
+                    </span>
+                  )}
+                </span>
+
+                <span
+                  className="flex shrink-0 items-center gap-1 text-[10.5px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {todosExpanded ? (
+                    <>
+                      <span>Minimize</span>
+                      <Minimize2 className="h-3 w-3" />
+                    </>
+                  ) : (
+                    <>
+                      <span>Expand</span>
+                      <Maximize2 className="h-3 w-3" />
+                    </>
+                  )}
+                </span>
+              </button>
+
+              {todosExpanded && (
+                <div
+                  className="max-h-36 space-y-1 overflow-y-auto border-t px-3 py-2"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  {todos.map((t) => (
+                    <div key={t.id} className="flex items-center gap-2 text-[11.5px]">
+                      {t.status === "done" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      ) : t.status === "in_progress" ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: "var(--text-primary)" }} />
+                      ) : t.status === "failed" ? (
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      ) : (
+                        <Circle className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
+                      )}
+                      <span
+                        className={t.status === "done" ? "line-through opacity-60" : ""}
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {t.title}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Hidden File Picker */}
       <input
@@ -1043,6 +1422,70 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
+          {/* Custom "/" Slash Commands Popover */}
+          {slashMenuOpen && (
+            <div
+              className="animate-slide-up absolute bottom-full left-0 z-40 mb-2 w-80 overflow-hidden rounded-xl border p-1.5"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              <div className="flex items-center justify-between px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                <span className="flex items-center gap-1">
+                  <Slash className="h-3 w-3" />
+                  <span>Slash Commands</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenSlashCommands()}
+                  className="btn-ghost rounded px-1.5 py-0.5 text-[10px]"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  + Manage
+                </button>
+              </div>
+              {slashSuggestions.length === 0 ? (
+                <div className="px-2.5 py-2 text-xs" style={{ color: "var(--text-muted)" }}>
+                  No matching /command. Create one in Manage.
+                </div>
+              ) : (
+                <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                  {slashSuggestions.map((item, idx) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applySlashSelection(item)}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors"
+                      style={{
+                        backgroundColor: idx === slashIndex ? "var(--bg-hover)" : "transparent",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-semibold">{item.usage}</span>
+                          {item.isCustom && (
+                            <span
+                              className="rounded px-1 py-0.5 text-[9.5px] uppercase"
+                              style={{ backgroundColor: "var(--bg-app)", color: "var(--text-muted)" }}
+                            >
+                              custom
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[11px]" style={{ color: "var(--text-muted)" }}>
+                          {item.description}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Plus Menu: Upload File OR Reference Workspace File */}
           {showAttachMenu && (
             <div
@@ -1146,7 +1589,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             }}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
-            placeholder={`Message ${bot.name}... (Ctrl+V to paste screenshot)`}
+            placeholder={`Message ${bot.name}... (type / for commands, Ctrl+V for screenshot)`}
             className="w-full resize-none bg-transparent px-2.5 py-1.5 text-[13.5px] outline-none placeholder:text-[var(--text-muted)]"
             style={{ color: "var(--text-primary)", maxHeight: 160 }}
           />
@@ -1161,7 +1604,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 <Plus className="h-3.5 w-3.5" />
               </button>
 
-              {/* Model Selector inside Chatbar with Official Brand Logos */}
+              {/* Model Selector + Effort Slider inside Chatbar */}
               <div ref={modelMenuRef} className="relative min-w-0">
                 <button
                   onClick={() => {
@@ -1170,8 +1613,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     setModelTab(usingAgy ? "agy" : "api");
                     setShowModelMenu((v) => !v);
                   }}
-                  className="btn-secondary flex h-7 max-w-[280px] items-center gap-1.5 rounded-lg px-2.5 text-[11.5px]"
-                  title="Select LLM model or Headless AGY CLI"
+                  className="btn-secondary flex h-7 max-w-[320px] items-center gap-1.5 rounded-lg px-2.5 text-[11.5px]"
+                  title="Select LLM model, AGY CLI, and Reasoning Effort"
                 >
                   <ModelLogo
                     model={resolvedModelInfo.modelId}
@@ -1181,9 +1624,17 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   <span className="truncate font-medium" style={{ color: "var(--text-primary)" }}>
                     {resolvedModelInfo.modelName}
                   </span>
-                  <span className="hidden truncate text-[10.5px] sm:inline" style={{ color: "var(--text-muted)" }}>
-                    · {resolvedModelInfo.providerName}
-                  </span>
+                  {resolvedModelInfo.effort && resolvedModelInfo.effort !== "auto" && (
+                    <span
+                      className="shrink-0 rounded px-1 py-0.5 font-mono text-[9.5px] uppercase"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      {formatEffortLabel(resolvedModelInfo.effort)}
+                    </span>
+                  )}
                   <ChevronUp
                     className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
                       showModelMenu ? "rotate-180" : ""
@@ -1192,211 +1643,295 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   />
                 </button>
 
-                {showModelMenu && (
-                  <div
-                    className="animate-slide-up absolute bottom-full left-0 z-40 mb-2 w-80 overflow-hidden rounded-xl border p-1.5"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                  >
-                    <div
-                      className="mb-1.5 grid grid-cols-2 gap-1 rounded-lg border p-0.5 text-[11px] font-medium"
-                      style={{
-                        backgroundColor: "var(--bg-app)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <button
-                        onClick={() => setModelTab("api")}
-                        className="rounded-md py-1 transition-colors"
-                        style={{
-                          backgroundColor: modelTab === "api" ? "var(--bg-elevated)" : "transparent",
-                          color: modelTab === "api" ? "var(--text-primary)" : "var(--text-muted)",
-                        }}
-                      >
-                        API Models
-                      </button>
-                      <button
-                        onClick={() => setModelTab("agy")}
-                        className="rounded-md py-1 transition-colors"
-                        style={{
-                          backgroundColor: modelTab === "agy" ? "var(--bg-elevated)" : "transparent",
-                          color: modelTab === "agy" ? "var(--text-primary)" : "var(--text-muted)",
-                        }}
-                      >
-                        AGY CLI (Headless)
-                      </button>
-                    </div>
+                {showModelMenu && (() => {
+                  const effOptions: readonly string[] =
+                    modelTab === "agy" &&
+                    resolvedModelInfo.group &&
+                    resolvedModelInfo.group.supportedEfforts.length > 0
+                      ? resolvedModelInfo.group.supportedEfforts
+                      : ["auto", ...EFFORT_LEVELS];
+                  const curEffRaw = (resolvedModelInfo.effort || (effOptions.includes("medium") ? "medium" : effOptions[0])).toLowerCase();
+                  const curEffIdx = Math.max(0, effOptions.indexOf(curEffRaw));
 
+                  const handleSliderChange = (idx: number) => {
+                    const nextEff = effOptions[idx] || "medium";
+                    if (modelTab === "agy") {
+                      if (resolvedModelInfo.group) {
+                        const res = resolveVariantForEffort(
+                          resolvedModelInfo.group,
+                          nextEff as EffortLevel
+                        );
+                        onQuickSwitchModel("agy-cli", res.modelId, res.snappedEffort);
+                      } else {
+                        onQuickSwitchModel(
+                          "agy-cli",
+                          bot.model,
+                          nextEff === "auto" ? null : nextEff
+                        );
+                      }
+                    } else {
+                      onQuickSwitchModel(
+                        bot.providerId,
+                        bot.model,
+                        nextEff === "auto" ? null : nextEff
+                      );
+                    }
+                  };
+
+                  return (
                     <div
-                      className="mb-1 flex items-center gap-2 rounded-lg border px-2 py-1"
+                      className="animate-slide-up absolute bottom-full left-0 z-40 mb-2 w-80 overflow-hidden rounded-xl border p-1.5"
                       style={{
-                        backgroundColor: "var(--bg-app)",
-                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
                       }}
                     >
-                      <Search className="h-3 w-3 shrink-0" style={{ color: "var(--text-muted)" }} />
-                      <input
-                        autoFocus
-                        type="text"
-                        value={modelSearch}
-                        onChange={(e) => setModelSearch(e.target.value)}
-                        placeholder="Filter models..."
-                        className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
-                        style={{ color: "var(--text-primary)" }}
-                      />
-                      {modelTab === "agy" && (
+                      <div
+                        className="mb-1.5 grid grid-cols-2 gap-1 rounded-lg border p-0.5 text-[11px] font-medium"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
                         <button
-                          onClick={onRefreshAgy}
-                          title="Refresh agy models"
-                          className="btn-ghost rounded p-0.5"
+                          onClick={() => setModelTab("api")}
+                          className="rounded-md py-1 transition-colors"
+                          style={{
+                            backgroundColor: modelTab === "api" ? "var(--bg-elevated)" : "transparent",
+                            color: modelTab === "api" ? "var(--text-primary)" : "var(--text-muted)",
+                          }}
                         >
-                          <RefreshCw className="h-3 w-3" />
+                          API Models
                         </button>
-                      )}
-                    </div>
+                        <button
+                          onClick={() => setModelTab("agy")}
+                          className="rounded-md py-1 transition-colors"
+                          style={{
+                            backgroundColor: modelTab === "agy" ? "var(--bg-elevated)" : "transparent",
+                            color: modelTab === "agy" ? "var(--text-primary)" : "var(--text-muted)",
+                          }}
+                        >
+                          AGY CLI (Headless)
+                        </button>
+                      </div>
 
-                    <button
-                      onClick={() => {
-                        if (modelTab === "agy") {
-                          onQuickSwitchModel("agy-cli", null);
-                        } else {
-                          onQuickSwitchModel(null, null);
-                        }
-                        setShowModelMenu(false);
-                      }}
-                      className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <span className="flex items-center gap-2">
-                        <ModelLogo providerKind={modelTab === "agy" ? "agy" : "generic"} size={13} />
-                        <span>
-                          {modelTab === "agy" ? "AGY Default Model" : "Inherit Global Default"}
-                        </span>
-                      </span>
-                      {((modelTab === "agy" && bot.providerId === "agy-cli" && !bot.model) ||
-                        (modelTab === "api" && !bot.providerId)) && (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
-                    </button>
+                      {/* Effort Slider (eliminates separate low/medium/high duplicate models) */}
+                      <div
+                        className="mb-1.5 rounded-lg border px-2.5 py-2"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <div className="mb-1 flex items-center justify-between text-[10.5px]">
+                          <span className="font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                            Reasoning Effort
+                          </span>
+                          <span className="font-mono font-semibold" style={{ color: "var(--text-primary)" }}>
+                            {formatEffortLabel(effOptions[curEffIdx])}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(0, effOptions.length - 1)}
+                          step={1}
+                          value={curEffIdx}
+                          onChange={(e) => handleSliderChange(Number(e.target.value))}
+                          className="michi-slider w-full"
+                        />
+                        <div className="mt-1 flex justify-between text-[9.5px] font-mono" style={{ color: "var(--text-muted)" }}>
+                          {effOptions.map((opt, idx) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => handleSliderChange(idx)}
+                              style={{
+                                color: idx === curEffIdx ? "var(--text-primary)" : "var(--text-muted)",
+                                fontWeight: idx === curEffIdx ? 600 : 400,
+                              }}
+                            >
+                              {formatEffortLabel(opt)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-                    <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
-
-                    {modelTab === "agy" ? (
-                      <div className="max-h-60 space-y-0.5 overflow-y-auto">
-                        {!agyStatus?.installed ? (
-                          <div className="px-2.5 py-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
-                            {agyStatus?.error || "agy CLI not detected. Configure path in Settings."}
-                          </div>
-                        ) : (
-                          agyStatus.models
-                            .filter((m) => {
-                              const q = modelSearch.trim().toLowerCase();
-                              return (
-                                !q ||
-                                m.id.toLowerCase().includes(q) ||
-                                m.label.toLowerCase().includes(q)
-                              );
-                            })
-                            .map((m) => {
-                              const active = bot.providerId === "agy-cli" && bot.model === m.id;
-                              return (
-                                <button
-                                  key={m.id}
-                                  onClick={() => {
-                                    onQuickSwitchModel("agy-cli", m.id);
-                                    setShowModelMenu(false);
-                                  }}
-                                  className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
-                                  style={{ color: "var(--text-primary)" }}
-                                >
-                                  <div className="flex min-w-0 items-center gap-2 pr-2">
-                                    <ModelLogo model={m.id} providerKind="agy" size={14} />
-                                    <div className="min-w-0">
-                                      <div className="truncate text-[11.5px] font-medium">
-                                        {m.label}
-                                      </div>
-                                      <div className="truncate font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
-                                        {m.id}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  {active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                                </button>
-                              );
-                            })
+                      <div
+                        className="mb-1 flex items-center gap-2 rounded-lg border px-2 py-1"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <Search className="h-3 w-3 shrink-0" style={{ color: "var(--text-muted)" }} />
+                        <input
+                          autoFocus
+                          type="text"
+                          value={modelSearch}
+                          onChange={(e) => setModelSearch(e.target.value)}
+                          placeholder="Filter model families..."
+                          className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+                          style={{ color: "var(--text-primary)" }}
+                        />
+                        {modelTab === "agy" && (
+                          <button
+                            onClick={onRefreshAgy}
+                            title="Refresh agy models"
+                            className="btn-ghost rounded p-0.5"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                          </button>
                         )}
                       </div>
-                    ) : (
-                      <div className="max-h-60 space-y-1 overflow-y-auto">
-                        {providers
-                          .filter((p) => p.enabled)
-                          .map((p) => {
-                            const q = modelSearch.trim().toLowerCase();
-                            const candidates = (
-                              p.models.length > 0 ? p.models : [p.defaultModel]
-                            )
-                              .filter(Boolean)
-                              .filter(
-                                (m) =>
-                                  !q ||
-                                  m.toLowerCase().includes(q) ||
-                                  p.name.toLowerCase().includes(q)
-                              );
-                            if (candidates.length === 0) return null;
-                            return (
-                              <div key={p.id} className="px-1">
-                                <div
-                                  className="flex items-center gap-1.5 px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  <ModelLogo providerKind={p.kind} size={11} />
-                                  <span>{p.name}</span>
-                                </div>
-                                {candidates.map((m) => {
-                                  const active =
-                                    bot.providerId === p.id && bot.model === m;
-                                  return (
-                                    <button
-                                      key={`${p.id}-${m}`}
-                                      onClick={() => {
-                                        onQuickSwitchModel(p.id, m);
-                                        setShowModelMenu(false);
-                                      }}
-                                      className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
-                                      style={{ color: "var(--text-primary)" }}
-                                    >
-                                      <span className="flex min-w-0 items-center gap-2 pr-2">
-                                        <ModelLogo model={m} providerKind={p.kind} size={13} />
-                                        <span className="truncate font-mono text-[11px]">
-                                          {m}
-                                        </span>
-                                      </span>
-                                      {active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            );
-                          })}
-                      </div>
-                    )}
 
-                    <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
-                    <button
-                      onClick={() => {
-                        setShowModelMenu(false);
-                        if (modelTab === "agy") onOpenSettings();
-                        else onOpenProviders();
-                      }}
-                      className="btn-ghost w-full rounded-lg px-2.5 py-1.5 text-left text-[11.5px]"
-                    >
-                      {modelTab === "agy" ? "AGY CLI Settings..." : "Manage API Providers..."}
-                    </button>
-                  </div>
-                )}
+                      <button
+                        onClick={() => {
+                          if (modelTab === "agy") {
+                            onQuickSwitchModel("agy-cli", null, resolvedModelInfo.effort);
+                          } else {
+                            onQuickSwitchModel(null, null, resolvedModelInfo.effort);
+                          }
+                          setShowModelMenu(false);
+                        }}
+                        className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        <span className="flex items-center gap-2">
+                          <ModelLogo providerKind={modelTab === "agy" ? "agy" : "generic"} size={13} />
+                          <span>
+                            {modelTab === "agy" ? "AGY Default Model" : "Inherit Global Default"}
+                          </span>
+                        </span>
+                        {((modelTab === "agy" && bot.providerId === "agy-cli" && !bot.model) ||
+                          (modelTab === "api" && !bot.providerId)) && (
+                          <Check className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+
+                      <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
+
+                      {modelTab === "agy" ? (
+                        <div className="max-h-52 space-y-0.5 overflow-y-auto">
+                          {!agyStatus?.installed ? (
+                            <div className="px-2.5 py-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                              {agyStatus?.error || "agy CLI not detected. Configure path in Settings."}
+                            </div>
+                          ) : (
+                            groupedAgyFamilies
+                              .filter((grp) => {
+                                const q = modelSearch.trim().toLowerCase();
+                                return (
+                                  !q ||
+                                  grp.familyId.toLowerCase().includes(q) ||
+                                  grp.label.toLowerCase().includes(q)
+                                );
+                              })
+                              .map((grp) => {
+                                const active =
+                                  bot.providerId === "agy-cli" &&
+                                  resolvedModelInfo.familyId === grp.familyId;
+                                return (
+                                  <button
+                                    key={grp.familyId}
+                                    onClick={() => {
+                                      const res = resolveVariantForEffort(
+                                        grp,
+                                        resolvedModelInfo.effort || "medium"
+                                      );
+                                      onQuickSwitchModel("agy-cli", res.modelId, res.snappedEffort);
+                                      setShowModelMenu(false);
+                                    }}
+                                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
+                                    style={{ color: "var(--text-primary)" }}
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2 pr-2">
+                                      <ModelLogo model={grp.familyId} providerKind="agy" size={14} />
+                                      <div className="min-w-0">
+                                        <div className="truncate text-[11.5px] font-medium">
+                                          {grp.label}
+                                        </div>
+                                        <div className="truncate font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                                          {grp.familyId}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                  </button>
+                                );
+                              })
+                          )}
+                        </div>
+                      ) : (
+                        <div className="max-h-52 space-y-1 overflow-y-auto">
+                          {providers
+                            .filter((p) => p.enabled)
+                            .map((p) => {
+                              const q = modelSearch.trim().toLowerCase();
+                              const candidates = (
+                                p.models.length > 0 ? p.models : [p.defaultModel]
+                              )
+                                .filter(Boolean)
+                                .filter(
+                                  (m) =>
+                                    !q ||
+                                    m.toLowerCase().includes(q) ||
+                                    p.name.toLowerCase().includes(q)
+                                );
+                              if (candidates.length === 0) return null;
+                              return (
+                                <div key={p.id} className="px-1">
+                                  <div
+                                    className="flex items-center gap-1.5 px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    <ModelLogo providerKind={p.kind} size={11} />
+                                    <span>{p.name}</span>
+                                  </div>
+                                  {candidates.map((m) => {
+                                    const active =
+                                      bot.providerId === p.id && bot.model === m;
+                                    return (
+                                      <button
+                                        key={`${p.id}-${m}`}
+                                        onClick={() => {
+                                          onQuickSwitchModel(p.id, m, resolvedModelInfo.effort);
+                                          setShowModelMenu(false);
+                                        }}
+                                        className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
+                                        style={{ color: "var(--text-primary)" }}
+                                      >
+                                        <span className="flex min-w-0 items-center gap-2 pr-2">
+                                          <ModelLogo model={m} providerKind={p.kind} size={13} />
+                                          <span className="truncate font-mono text-[11px]">
+                                            {m}
+                                          </span>
+                                        </span>
+                                        {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
+
+                      <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
+                      <button
+                        onClick={() => {
+                          setShowModelMenu(false);
+                          if (modelTab === "agy") onOpenSettings();
+                          else onOpenProviders();
+                        }}
+                        className="btn-ghost w-full rounded-lg px-2.5 py-1.5 text-left text-[11.5px]"
+                      >
+                        {modelTab === "agy" ? "AGY CLI Settings..." : "Manage API Providers..."}
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 

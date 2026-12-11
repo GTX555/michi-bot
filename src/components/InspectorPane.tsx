@@ -16,6 +16,7 @@ import {
   Circle,
   Loader2,
   AlertCircle,
+  Eye,
 } from "lucide-react";
 import type {
   Bot,
@@ -29,6 +30,8 @@ import { api } from "../lib/api";
 interface InspectorPaneProps {
   bot: Bot;
   todos: BotTodo[];
+  initialTab?: InspectorTab;
+  onPreviewFile?: (relativePath: string) => void;
   onClose: () => void;
 }
 
@@ -43,9 +46,15 @@ function formatBytes(bytes: number): string {
 export const InspectorPane: React.FC<InspectorPaneProps> = ({
   bot,
   todos,
+  initialTab,
+  onPreviewFile,
   onClose,
 }) => {
-  const [tab, setTab] = useState<InspectorTab>("files");
+  const [tab, setTab] = useState<InspectorTab>(initialTab || "files");
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [relDir, setRelDir] = useState(".");
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
@@ -278,13 +287,25 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                   <span className="truncate font-mono text-[11px]" style={{ color: "var(--text-primary)" }}>
                     {previewPath}
                   </span>
-                  <button
-                    onClick={() => setPreviewPath(null)}
-                    className="btn-ghost rounded px-1.5 py-0.5 text-[11px]"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    Back
-                  </button>
+                  <div className="flex items-center gap-1">
+                    {onPreviewFile && (
+                      <button
+                        onClick={() => onPreviewFile(previewPath)}
+                        title="Open in Right-Sidebar Preview"
+                        className="btn-secondary flex items-center gap-1 rounded px-2 py-0.5 text-[11px]"
+                      >
+                        <Eye className="h-3 w-3" />
+                        <span>Preview</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setPreviewPath(null)}
+                      className="btn-ghost rounded px-1.5 py-0.5 text-[11px]"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Back
+                    </button>
+                  </div>
                 </div>
                 <pre
                   className="max-h-[420px] overflow-auto p-2.5 font-mono text-[11px] whitespace-pre-wrap"
@@ -306,27 +327,40 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
             ) : (
               <div className="space-y-1">
                 {files.map((entry) => (
-                  <button
+                  <div
                     key={entry.relativePath}
-                    onClick={() => openEntry(entry)}
-                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs"
+                    className="group flex w-full items-center justify-between rounded-lg pr-1 hover:bg-[var(--bg-hover)]"
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      {entry.isDir ? (
-                        <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
-                      ) : (
-                        <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                    <button
+                      onClick={() => openEntry(entry)}
+                      className="flex min-w-0 flex-1 items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        {entry.isDir ? (
+                          <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                        ) : (
+                          <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                        )}
+                        <span className="truncate" style={{ color: "var(--text-primary)" }}>
+                          {entry.name}
+                        </span>
+                      </span>
+                      {!entry.isDir && (
+                        <span className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                          {formatBytes(entry.size)}
+                        </span>
                       )}
-                      <span className="truncate" style={{ color: "var(--text-primary)" }}>
-                        {entry.name}
-                      </span>
-                    </span>
-                    {!entry.isDir && (
-                      <span className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                        {formatBytes(entry.size)}
-                      </span>
+                    </button>
+                    {!entry.isDir && onPreviewFile && (
+                      <button
+                        onClick={() => onPreviewFile(entry.relativePath)}
+                        title="Preview in right sidebar"
+                        className="btn-ghost flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-0 group-hover:opacity-100"
+                      >
+                        <Eye className="h-3 w-3" />
+                      </button>
                     )}
-                  </button>
+                  </div>
                 ))}
               </div>
             )}

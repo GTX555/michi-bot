@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Search, Plus, Clock, Cpu, Settings, Terminal, Network } from "lucide-react";
+import { Search, Plus, Clock, Cpu, Settings, Terminal, Network, Plug, Globe, Slash } from "lucide-react";
 import type { Bot, MainView } from "../types";
 import { BotAvatar } from "../lib/avatars";
 
@@ -10,6 +10,8 @@ interface CommandPaletteProps {
   onSelectView: (view: MainView) => void;
   onOpenNewBot: () => void;
   onToggleComputer: () => void;
+  onTogglePreview?: () => void;
+  onOpenSlashCommands?: () => void;
 }
 
 interface PaletteItem {
@@ -27,6 +29,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSelectView,
   onOpenNewBot,
   onToggleComputer,
+  onTogglePreview,
+  onOpenSlashCommands,
 }) => {
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
@@ -61,6 +65,44 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <Terminal className="h-4 w-4" />,
         action: () => {
           onToggleComputer();
+          onClose();
+        },
+      },
+      ...(onTogglePreview
+        ? [
+            {
+              id: "cmd-preview",
+              label: "Toggle Preview Browser Sidebar",
+              sub: "Preview localhost web apps, HTML, images, PDFs, or workspace files",
+              icon: <Globe className="h-4 w-4" />,
+              action: () => {
+                onTogglePreview();
+                onClose();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenSlashCommands
+        ? [
+            {
+              id: "cmd-slash",
+              label: "Manage Custom / Commands",
+              sub: "Create and edit reusable slash prompt shortcuts",
+              icon: <Slash className="h-4 w-4" />,
+              action: () => {
+                onClose();
+                onOpenSlashCommands();
+              },
+            },
+          ]
+        : []),
+      {
+        id: "cmd-plugins",
+        label: "Open Plugins & Integrations",
+        sub: "Connect Gmail, Google Calendar, GitHub, Notion, Slack, Discord, Linear",
+        icon: <Plug className="h-4 w-4" />,
+        action: () => {
+          onSelectView("plugins");
           onClose();
         },
       },

@@ -11,7 +11,10 @@ import type {
   BotTodo,
   ChatMessage,
   ConnectionTestResult,
+  CustomCommand,
   PendingApproval,
+  PluginConfig,
+  PluginTestResult,
   ProviderConfig,
   Routine,
   RoutineRun,
@@ -22,6 +25,7 @@ import type {
   ToolExecutionRecord,
   UpdateInfo,
   WorkspaceFileEntry,
+  WorkspaceFilePreview,
 } from "../types";
 
 export const api = {
@@ -40,6 +44,7 @@ export const api = {
     maxSteps?: number;
     approvalMode?: string;
     enabledTools?: string[];
+    reasoningEffort?: string | null;
   }) => invoke<Bot>("create_bot", { input }),
 
   updateBot: (input: {
@@ -58,6 +63,7 @@ export const api = {
     workspaceDir: string;
     approvalMode: string;
     enabledTools: string[];
+    reasoningEffort?: string | null;
   }) => invoke<Bot>("update_bot", { input }),
 
   deleteBot: (botId: string) => invoke<void>("delete_bot", { botId }),
@@ -147,4 +153,33 @@ export const api = {
   getTeamEvents: () => invoke<TeamEvent[]>("get_team_events"),
   getSessionMetrics: () => invoke<SessionMetrics>("get_session_metrics"),
   getAgyUsage: () => invoke<AgyUsageReport>("get_agy_usage"),
+
+  readWorkspaceFilePreview: (botId: string, relativePath: string) =>
+    invoke<WorkspaceFilePreview>("read_workspace_file_preview", { botId, relativePath }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+
+  getCustomCommands: () => invoke<CustomCommand[]>("get_custom_commands"),
+  saveCustomCommand: (input: {
+    id?: string | null;
+    name: string;
+    description: string;
+    promptTemplate: string;
+  }) => invoke<CustomCommand>("save_custom_command", { input }),
+  deleteCustomCommand: (id: string) => invoke<void>("delete_custom_command", { id }),
+
+  getPlugins: () => invoke<PluginConfig[]>("get_plugins"),
+  savePlugin: (input: {
+    id: string;
+    name?: string | null;
+    kind?: string | null;
+    category?: string | null;
+    description?: string | null;
+    enabled: boolean;
+    configJson: string;
+  }) => invoke<PluginConfig>("save_plugin", { input }),
+  deletePlugin: (id: string) => invoke<void>("delete_plugin", { id }),
+  testPlugin: (pluginId: string) => invoke<PluginTestResult>("test_plugin", { pluginId }),
+  startGoogleOauth: (pluginId: string, clientId: string, clientSecret: string) =>
+    invoke<PluginConfig>("start_google_oauth", { pluginId, clientId, clientSecret }),
+  importGhCliToken: () => invoke<string>("import_gh_cli_token"),
 };

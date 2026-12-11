@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   Trash2,
   Network,
+  Plug,
 } from "lucide-react";
 import type { Bot, MainView, PendingApproval, SidebarSection } from "../types";
 import { BotAvatar } from "../lib/avatars";
@@ -26,6 +27,7 @@ interface SidebarProps {
   pendingApprovals: PendingApproval[];
   hasConfiguredProvider: boolean;
   updateAvailable: boolean;
+  enabledPluginsCount?: number;
   onSelectBot: (botId: string) => void;
   onSelectView: (view: MainView) => void;
   onOpenNewBot: () => void;
@@ -57,6 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pendingApprovals,
   hasConfiguredProvider,
   updateAvailable,
+  enabledPluginsCount = 0,
   onSelectBot,
   onSelectView,
   onOpenNewBot,
@@ -396,6 +399,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
               title="Add an API key or local model"
               className="h-2 w-2 rounded-full bg-amber-400"
             />
+          )}
+        </button>
+
+        <button
+          onClick={() => onSelectView("plugins")}
+          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
+          style={{
+            backgroundColor:
+              activeView === "plugins" ? "var(--bg-elevated)" : undefined,
+            color:
+              activeView === "plugins"
+                ? "var(--text-primary)"
+                : "var(--text-secondary)",
+          }}
+        >
+          <span className="flex items-center gap-2.5">
+            <Plug className="h-4 w-4" />
+            <span>Plugins</span>
+          </span>
+          {enabledPluginsCount > 0 && (
+            <span
+              className="rounded-full px-1.5 py-0.5 font-mono text-[10px]"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {enabledPluginsCount}
+            </span>
           )}
         </button>
 

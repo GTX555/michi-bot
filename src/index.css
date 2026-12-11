@@ -350,3 +350,63 @@ a {
   background: var(--bg-surface);
   font-weight: 600;
 }
+
+.michi-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: 0.75rem 0;
+}
+
+.michi-markdown del {
+  opacity: 0.68;
+}
+
+.michi-markdown img {
+  max-width: 100%;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border-subtle);
+  margin: 0.5rem 0;
+}
+
+.michi-markdown input[type="checkbox"] {
+  margin-right: 0.4rem;
+  accent-color: var(--accent);
+}
+
+.michi-markdown-compact p {
+  margin: 0.28rem 0;
+  line-height: 1.5;
+}
+
+.michi-markdown-compact pre {
+  margin: 0.4rem 0;
+  font-size: 0.78rem;
+}
+
+/* Monochrome range slider for Reasoning Effort */
+.michi-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  outline: none;
+  cursor: pointer;
+}
+
+.michi-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 120ms ease;
+}
+
+.michi-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}

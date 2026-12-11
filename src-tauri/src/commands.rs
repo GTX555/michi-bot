@@ -10,10 +10,12 @@ use crate::llm;
 use crate::models::{
     AgyCliStatus, AgyUsageReport, AppSettings, ApprovalDecision, AttachmentUpload, BootstrapState,
     Bot, BotMemory, BotTemplate, BotTodo, ChatMessage, ConnectionTestResult, CreateBotInput,
-    PendingApproval, ProviderConfig, Routine, RoutineRun, SaveRoutineInput, SessionMetrics,
+    CustomCommand, PendingApproval, PluginConfig, PluginTestResult, ProviderConfig, Routine,
+    RoutineRun, SaveCustomCommandInput, SavePluginInput, SaveRoutineInput, SessionMetrics,
     SidebarSection, TeamEvent, TodoInput, ToolExecutionRecord, UpdateBotInput, UpdateInfo,
-    WorkspaceFileEntry,
+    WorkspaceFileEntry, WorkspaceFilePreview,
 };
+use crate::plugins;
 use crate::scheduler;
 use crate::state::AppState;
 use crate::tools;
@@ -26,6 +28,8 @@ pub fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState,
     let providers = db::list_providers(&conn)?;
     let sections = db::list_sections(&conn)?;
     let bots = db::list_bots(&conn)?;
+    let custom_commands = db::list_custom_commands(&conn)?;
+    let plugins = db::list_plugins(&conn)?;
     let pending_approvals: Vec<PendingApproval> = state
         .pending_approvals
         .lock()
@@ -44,6 +48,8 @@ pub fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState,
         bots,
         pending_approvals,
         session_metrics,
+        custom_commands,
+        plugins,
     })
 }
 
@@ -493,4 +499,102 @@ pub async fn get_agy_usage(state: State<'_, AppState>) -> Result<AgyUsageReport,
         db::get_settings(&conn, &state.app_data_dir)?.agy_binary_path
     };
     Ok(agy::fetch_agy_usage(&binary).await)
+}
+
+#[tauri::command]
+pub fn read_workspace_file_preview(
+    state: State<'_, AppState>,
+    bot_id: String,
+    relative_path: String,
+) -> Result<WorkspaceFilePreview, String> {
+    let ws = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        let bot = db::get_bot(&conn, &bot_id)?.ok_or_else(|| "Bot not found".to_string())?;
+        PathBuf::from(bot.workspace_dir)
+    };
+    tools::read_workspace_file_preview(&ws, &relative_path)
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let clean = url.trim();
+    if !(clean.starts_with("http://") || clean.starts_with("https://")) {
+        return Err("Only http:// and https:// URLs are allowed".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", clean])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed opening browser: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_custom_commands(state: State<'_, AppState>) -> Result<Vec<CustomCommand>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_custom_commands(&conn)
+}
+
+#[tauri::command]
+pub fn save_custom_command(
+    state: State<'_, AppState>,
+    input: SaveCustomCommandInput,
+) -> Result<CustomCommand, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::save_custom_command(&conn, input)
+}
+
+#[tauri::command]
+pub fn delete_custom_command(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::delete_custom_command(&conn, &id)
+}
+
+#[tauri::command]
+pub fn get_plugins(state: State<'_, AppState>) -> Result<Vec<PluginConfig>, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::list_plugins(&conn)
+}
+
+#[tauri::command]
+pub fn save_plugin(
+    state: State<'_, AppState>,
+    input: SavePluginInput,
+) -> Result<PluginConfig, String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::save_plugin(&conn, input)
+}
+
+#[tauri::command]
+pub fn delete_plugin(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+    db::delete_plugin(&conn, &id)
+}
+
+#[tauri::command]
+pub async fn test_plugin(
+    state: State<'_, AppState>,
+    plugin_id: String,
+) -> Result<PluginTestResult, String> {
+    plugins::test_plugin_connection(&state, &plugin_id).await
+}
+
+#[tauri::command]
+pub async fn start_google_oauth(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    client_id: String,
+    client_secret: String,
+) -> Result<PluginConfig, String> {
+    plugins::start_google_oauth(&state, &plugin_id, &client_id, &client_secret).await
+}
+
+#[tauri::command]
+pub async fn import_gh_cli_token() -> Result<String, String> {
+    plugins::import_gh_cli_token().await
 }

@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
@@ -18,8 +19,10 @@ use crate::db;
 use crate::llm::{self, LlmAttachment, LlmMessage, LlmStreamEvent, LlmToolCall};
 use crate::models::{
     AppSettings, ApprovalDecision, AttachmentUpload, Bot, BotContextStats, BotMemory, BotTodo,
-    ChatMessage, PendingApproval, ProviderConfig, StoredAttachment, ToolExecutionRecord,
+    ChatMessage, PendingApproval, PluginConfig, ProducedFile, ProviderConfig, StoredAttachment,
+    ToolExecutionRecord,
 };
+use crate::plugins;
 use crate::pricing;
 use crate::state::{AppState, PendingApprovalEntry};
 use crate::tools;
@@ -68,6 +71,7 @@ enum ResolvedEngine {
     Api {
         provider: ProviderConfig,
         model: String,
+        effort: Option<String>,
     },
     Agy {
         binary_path: String,
@@ -85,6 +89,11 @@ fn resolve_engine(state: &AppState, bot: &Bot) -> Result<ResolvedEngine, String>
             db::list_providers(&conn)?,
         )
     };
+
+    let effective_effort = bot
+        .reasoning_effort
+        .clone()
+        .or_else(|| settings.agy_effort.clone());
 
     let use_agy = bot.provider_id.as_deref() == Some("agy-cli")
         || (bot.provider_id.is_none() && settings.engine_mode == "agy");
@@ -105,7 +114,7 @@ fn resolve_engine(state: &AppState, bot: &Bot) -> Result<ResolvedEngine, String>
         return Ok(ResolvedEngine::Agy {
             binary_path: settings.agy_binary_path,
             model,
-            effort: settings.agy_effort,
+            effort: effective_effort,
             permission_mode: settings.agy_permission_mode,
         });
     }
@@ -172,6 +181,7 @@ fn resolve_engine(state: &AppState, bot: &Bot) -> Result<ResolvedEngine, String>
     Ok(ResolvedEngine::Api {
         provider: chosen_provider,
         model: chosen_model,
+        effort: effective_effort,
     })
 }
 
@@ -210,6 +220,124 @@ fn format_todos_section(todos: &[BotTodo]) -> String {
         .map(|t| format!("- [{}] {}", t.status, t.title))
         .collect();
     format!("\n\n[Current To-Do Goals]\n{}", lines.join("\n"))
+}
+
+fn infer_file_kind(rel_path: &str) -> &'static str {
+    let ext = Path::new(rel_path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "html",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => "image",
+        "md" | "mdx" | "markdown" => "markdown",
+        "pdf" => "pdf",
+        "ts" | "tsx" | "js" | "jsx" | "rs" | "py" | "css" | "json" | "toml" | "yaml" | "yml"
+        | "sh" | "ps1" | "sql" | "xml" => "code",
+        _ => "file",
+    }
+}
+
+type WorkspaceSnapshot = HashMap<String, (u64, Option<SystemTime>)>;
+
+fn walk_snapshot(root: &Path, dir: &Path, depth: usize, out: &mut WorkspaceSnapshot) {
+    if depth > 3 || out.len() >= 400 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if depth == 0 && name == "attachments" {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            walk_snapshot(root, &p, depth + 1, out);
+        } else if meta.is_file() {
+            if let Ok(rel) = p.strip_prefix(root) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                out.insert(rel_str, (meta.len(), meta.modified().ok()));
+            }
+        }
+    }
+}
+
+fn snapshot_workspace_files(workspace_dir: &str) -> WorkspaceSnapshot {
+    let root = PathBuf::from(workspace_dir);
+    let mut map = HashMap::new();
+    if let Ok(canon) = fs::canonicalize(&root) {
+        walk_snapshot(&canon, &canon, 0, &mut map);
+    } else if root.is_dir() {
+        walk_snapshot(&root, &root, 0, &mut map);
+    }
+    map
+}
+
+fn collect_produced_files(
+    workspace_dir: &str,
+    before: &WorkspaceSnapshot,
+    traces: &[InlineToolTrace],
+) -> Vec<ProducedFile> {
+    let after = snapshot_workspace_files(workspace_dir);
+    let mut found: HashMap<String, ProducedFile> = HashMap::new();
+
+    for (rel, (size, mtime)) in &after {
+        let changed = match before.get(rel) {
+            None => true,
+            Some((prev_size, prev_mtime)) => prev_size != size || prev_mtime != mtime,
+        };
+        if changed {
+            let name = Path::new(rel)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel.clone());
+            found.insert(
+                rel.clone(),
+                ProducedFile {
+                    relative_path: rel.clone(),
+                    name,
+                    size_bytes: *size,
+                    kind: infer_file_kind(rel).into(),
+                },
+            );
+        }
+    }
+
+    for tr in traces {
+        if tr.tool_name == "write_file" && tr.status == "completed" {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&tr.arguments_json) {
+                if let Some(rel) = val.get("path").and_then(|v| v.as_str()) {
+                    let clean = rel.trim().replace('\\', "/");
+                    if !clean.is_empty() && !found.contains_key(&clean) {
+                        let size = after.get(&clean).map(|(s, _)| *s).unwrap_or(0);
+                        let name = Path::new(&clean)
+                            .file_name()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_else(|| clean.clone());
+                        found.insert(
+                            clean.clone(),
+                            ProducedFile {
+                                relative_path: clean.clone(),
+                                name,
+                                size_bytes: size,
+                                kind: infer_file_kind(&clean).into(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let mut list: Vec<ProducedFile> = found.into_values().collect();
+    list.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    list.truncate(20);
+    list
 }
 
 fn persist_attachments(
@@ -395,7 +523,7 @@ async fn run_bot_turn_internal(
         return Err("Deadlock prevented: target bot is already waiting on this delegation chain".into());
     }
 
-    let (bot, history, memories, todos, team_bots, settings) = {
+    let (bot, history, memories, todos, team_bots, settings, enabled_plugins) = {
         let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
         let bot = db::get_bot(&conn, &bot_id)?
             .ok_or_else(|| format!("Bot '{bot_id}' not found"))?;
@@ -404,10 +532,12 @@ async fn run_bot_turn_internal(
         let todos = db::list_todos(&conn, &bot_id)?;
         let team_bots = db::list_bots(&conn)?;
         let settings = db::get_settings(&conn, &state.app_data_dir)?;
-        (bot, history, memories, todos, team_bots, settings)
+        let enabled_plugins = db::list_enabled_plugins(&conn)?;
+        (bot, history, memories, todos, team_bots, settings, enabled_plugins)
     };
 
     let engine = resolve_engine(state, &bot)?;
+    let before_files = snapshot_workspace_files(&bot.workspace_dir);
     let (stored_attachments, llm_attachments, attachment_notes) =
         persist_attachments(&app, &bot_id, &bot.workspace_dir, &attachments)?;
 
@@ -462,6 +592,7 @@ async fn run_bot_turn_internal(
         output_tokens: None,
         tokens_per_sec: None,
         cost_usd: None,
+        produced_files_json: None,
     };
     {
         let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
@@ -472,19 +603,26 @@ async fn run_bot_turn_internal(
     emit_bot_status(&app, state, &bot_id, "thinking");
 
     let result = match engine {
-        ResolvedEngine::Api { provider, model } => {
+        ResolvedEngine::Api {
+            provider,
+            model,
+            effort,
+        } => {
             execute_api_loop(
                 &app,
                 state,
                 &bot,
                 &provider,
                 &model,
+                effort.as_deref(),
                 history,
                 &effective_prompt_text,
                 llm_attachments,
                 &memories,
                 &todos,
                 &team_bots,
+                &enabled_plugins,
+                &before_files,
                 routine_id,
                 &delegation,
                 cancel_rx,
@@ -510,6 +648,8 @@ async fn run_bot_turn_internal(
                 &memories,
                 &todos,
                 &team_bots,
+                &enabled_plugins,
+                &before_files,
                 routine_id,
                 &delegation,
                 cancel_rx,
@@ -531,6 +671,7 @@ fn build_system_prompt(
     memories: &[BotMemory],
     todos: &[BotTodo],
     team_bots: &[Bot],
+    enabled_plugins: &[PluginConfig],
 ) -> String {
     let mut sys = bot.system_prompt.clone();
     sys.push_str(&format!(
@@ -544,6 +685,13 @@ fn build_system_prompt(
         "\n\n[Team Roster]\n{}\nYou can collaborate with teammates using `list_bots`, `create_bot`, `message_bot`, and `read_bot_chat` when enabled.",
         format_team_roster(team_bots, &bot.id)
     ));
+    if !enabled_plugins.is_empty() {
+        let plist: Vec<String> = enabled_plugins
+            .iter()
+            .map(|p| format!("- {} ({})", p.name, p.tools.join(", ")))
+            .collect();
+        sys.push_str(&format!("\n\n[Connected Plugins]\n{}", plist.join("\n")));
+    }
     if bot.enabled_tools.iter().any(|t| t == "update_todos") {
         sys.push_str("\n\n[Goal Planning]\nFor multi-step or complex requests, first design a concise goal checklist with `update_todos` (statuses: `pending`, `in_progress`, `done`, `failed`), mark goals `in_progress` while working, and mark them `done` as you complete each step.");
         sys.push_str(&format_todos_section(todos));
@@ -554,6 +702,7 @@ fn build_system_prompt(
             sys.push_str(&format!("\n- {}: {}", mem.key, mem.content));
         }
     }
+    sys.push_str("\n\n[Final Response Style]\nThe UI shows your thinking and tool calls separately in a collapsible progress drawer while working. Keep your final response clean, concise, scannable Markdown focused only on the answer/outcome (do not narrate your tool steps or dump raw tool output). If you created or modified files in your workspace, reference their relative file paths cleanly.");
     sys
 }
 
@@ -564,19 +713,23 @@ async fn execute_api_loop(
     bot: &Bot,
     provider: &ProviderConfig,
     model: &str,
+    effort: Option<&str>,
     history: Vec<ChatMessage>,
     user_text: &str,
     user_attachments: Vec<LlmAttachment>,
     memories: &[BotMemory],
     todos: &[BotTodo],
     team_bots: &[Bot],
+    enabled_plugins: &[PluginConfig],
+    before_files: &WorkspaceSnapshot,
     routine_id: Option<String>,
     delegation: &DelegationContext,
     cancel_rx: watch::Receiver<bool>,
 ) -> Result<ChatMessage, String> {
     let assistant_msg_id = Uuid::new_v4().to_string();
-    let tool_specs = tools::get_tool_specs(&bot.enabled_tools);
-    let sys = build_system_prompt(bot, memories, todos, team_bots);
+    let mut tool_specs = tools::get_tool_specs(&bot.enabled_tools);
+    tool_specs.extend(plugins::get_enabled_plugin_tool_specs(enabled_plugins));
+    let sys = build_system_prompt(bot, memories, todos, team_bots, enabled_plugins);
 
     let mut llm_messages: Vec<LlmMessage> = history
         .into_iter()
@@ -610,7 +763,8 @@ async fn execute_api_loop(
         attachments: user_attachments,
     });
 
-    let mut full_content = String::new();
+    let mut final_content = String::new();
+    let mut last_non_empty_step = String::new();
     let mut full_reasoning = String::new();
     let mut tool_traces: Vec<InlineToolTrace> = Vec::new();
     let max_steps = bot.max_steps.clamp(1, 30);
@@ -621,7 +775,7 @@ async fn execute_api_loop(
     let mut last_metric_emit = Instant::now();
     let mut api_calls: u64 = 0;
 
-    for step in 0..max_steps {
+    for _step in 0..max_steps {
         if *cancel_rx.borrow() {
             break;
         }
@@ -632,6 +786,7 @@ async fn execute_api_loop(
         let http = state.http.clone();
         let prov = provider.clone();
         let mdl = model.to_string();
+        let eff_clone = effort.map(String::from);
         let sys_clone = sys.clone();
         let msgs_clone = llm_messages.clone();
         let specs_clone = tool_specs.clone();
@@ -647,6 +802,7 @@ async fn execute_api_loop(
                 &msgs_clone,
                 &specs_clone,
                 temp,
+                eff_clone.as_deref(),
                 tx,
                 cancel_clone,
             )
@@ -664,19 +820,7 @@ async fn execute_api_loop(
                     if first_token_at.is_none() {
                         first_token_at = Some(Instant::now());
                     }
-                    if step > 0
-                        && step_text.is_empty()
-                        && !full_content.is_empty()
-                        && !full_content.ends_with('\n')
-                    {
-                        full_content.push_str("\n\n");
-                        let _ = app.emit(
-                            "chat:token",
-                            json!({ "botId": bot.id, "messageId": assistant_msg_id, "token": "\n\n" }),
-                        );
-                    }
                     step_text.push_str(&tok);
-                    full_content.push_str(&tok);
                     let _ = app.emit(
                         "chat:token",
                         json!({ "botId": bot.id, "messageId": assistant_msg_id, "token": tok }),
@@ -686,13 +830,13 @@ async fn execute_api_loop(
                         let elapsed = first_token_at
                             .map(|t| t.elapsed().as_secs_f64().max(0.05))
                             .unwrap_or(0.5);
-                        let approx_tok = (full_content.len() as f64 / 4.0).max(1.0);
+                        let approx_tok = (step_text.len() as f64 / 4.0).max(1.0);
                         let _ = app.emit(
                             "chat:metrics",
                             json!({
                                 "botId": bot.id,
                                 "tokensPerSec": approx_tok / elapsed,
-                                "outputTokens": approx_tok.round() as u64,
+                                "outputTokens": total_output_tokens + approx_tok.round() as u64,
                             }),
                         );
                     }
@@ -728,8 +872,12 @@ async fn execute_api_loop(
 
         if let Err(err) = stream_res {
             if *cancel_rx.borrow() {
-                if full_content.is_empty() {
-                    full_content = "_Stopped by user._".into();
+                if final_content.trim().is_empty() {
+                    final_content = if !step_text.trim().is_empty() {
+                        step_text
+                    } else {
+                        "_Stopped by user._".into()
+                    };
                 }
                 break;
             }
@@ -751,9 +899,30 @@ async fn execute_api_loop(
         total_input_tokens = step_in_tok;
         total_output_tokens += step_out_tok;
 
+        if !step_text.trim().is_empty() {
+            last_non_empty_step = step_text.trim().to_string();
+        }
+
         if step_tool_calls.is_empty() {
+            final_content = step_text;
             break;
         }
+
+        // Harness separation: fold intermediate pre-tool commentary into collapsed Progress
+        if !step_text.trim().is_empty() {
+            if !full_reasoning.is_empty() {
+                full_reasoning.push_str("\n\n");
+            }
+            full_reasoning.push_str(step_text.trim());
+            let _ = app.emit(
+                "chat:step_progress",
+                json!({
+                    "botId": bot.id,
+                    "text": step_text.trim()
+                }),
+            );
+        }
+        first_token_at = None;
 
         llm_messages.push(LlmMessage {
             role: "assistant".into(),
@@ -792,10 +961,14 @@ async fn execute_api_loop(
         }
     }
 
+    if final_content.trim().is_empty() && !last_non_empty_step.is_empty() {
+        final_content = last_non_empty_step;
+    }
+
     let elapsed_secs = first_token_at
         .map(|t| t.elapsed().as_secs_f64().max(0.05))
         .unwrap_or(1.0);
-    let tokens_per_sec = if first_token_at.is_some() && total_output_tokens > 0 {
+    let tokens_per_sec = if total_output_tokens > 0 {
         ((total_output_tokens as f64 / elapsed_secs) * 10.0).round() / 10.0
     } else {
         0.0
@@ -819,14 +992,17 @@ async fn execute_api_loop(
         api_calls,
     );
 
+    let produced_files = collect_produced_files(&bot.workspace_dir, before_files, &tool_traces);
+
     finalize_assistant_message(
         app,
         state,
         bot,
         assistant_msg_id,
-        full_content,
+        final_content,
         full_reasoning,
         tool_traces,
+        produced_files,
         routine_id,
         Some(model.to_string()),
         Some(provider.name.clone()),
@@ -851,6 +1027,8 @@ async fn execute_agy_loop(
     memories: &[BotMemory],
     todos: &[BotTodo],
     team_bots: &[Bot],
+    enabled_plugins: &[PluginConfig],
+    before_files: &WorkspaceSnapshot,
     routine_id: Option<String>,
     delegation: &DelegationContext,
     cancel_rx: watch::Receiver<bool>,
@@ -865,7 +1043,7 @@ async fn execute_agy_loop(
     };
 
     let mut current_prompt = if conv_id.is_none() {
-        build_agy_initial_prompt(bot, memories, todos, team_bots, &incoming)
+        build_agy_initial_prompt(bot, memories, todos, team_bots, enabled_plugins, &incoming)
     } else {
         format!(
             "[Team Roster Snapshot]\n{}{}\n\n{}",
@@ -875,7 +1053,8 @@ async fn execute_agy_loop(
         )
     };
 
-    let mut full_content = String::new();
+    let mut final_content = String::new();
+    let mut last_non_empty_step = String::new();
     let mut full_reasoning = String::new();
     let mut all_traces: Vec<InlineToolTrace> = Vec::new();
     let max_steps = bot.max_steps.clamp(1, 8);
@@ -912,7 +1091,14 @@ async fn execute_agy_loop(
             if let Ok(conn) = state.db.lock() {
                 let _ = db::set_bot_agy_conversation_id(&conn, &bot.id, None);
             }
-            let fresh_prompt = build_agy_initial_prompt(bot, memories, todos, team_bots, &incoming);
+            let fresh_prompt = build_agy_initial_prompt(
+                bot,
+                memories,
+                todos,
+                team_bots,
+                enabled_plugins,
+                &incoming,
+            );
             outcome = agy::run_agy_prompt(
                 app,
                 state,
@@ -935,8 +1121,8 @@ async fn execute_agy_loop(
             Ok(r) => r,
             Err(err) => {
                 if *cancel_rx.borrow() {
-                    if full_content.is_empty() {
-                        full_content = "_Stopped by user._".into();
+                    if final_content.trim().is_empty() {
+                        final_content = "_Stopped by user._".into();
                     }
                     break;
                 }
@@ -961,20 +1147,35 @@ async fn execute_agy_loop(
         }
 
         if !res.reasoning.is_empty() {
+            if !full_reasoning.is_empty() {
+                full_reasoning.push_str("\n\n");
+            }
             full_reasoning.push_str(&res.reasoning);
         }
         all_traces.extend(res.traces);
 
         let (cleaned_text, actions) = agy::extract_michi_actions(&res.content);
-        if !cleaned_text.is_empty() {
-            if !full_content.is_empty() {
-                full_content.push_str("\n\n");
-            }
-            full_content.push_str(&cleaned_text);
+        if !cleaned_text.trim().is_empty() {
+            last_non_empty_step = cleaned_text.trim().to_string();
         }
 
         if actions.is_empty() {
+            final_content = cleaned_text;
             break;
+        }
+
+        if !cleaned_text.trim().is_empty() {
+            if !full_reasoning.is_empty() {
+                full_reasoning.push_str("\n\n");
+            }
+            full_reasoning.push_str(cleaned_text.trim());
+            let _ = app.emit(
+                "chat:step_progress",
+                json!({
+                    "botId": bot.id,
+                    "text": cleaned_text.trim()
+                }),
+            );
         }
 
         let mut action_results = Vec::new();
@@ -990,7 +1191,7 @@ async fn execute_agy_loop(
                 .to_string();
             let args = action.get("args").cloned().unwrap_or_else(|| json!({}));
 
-            if !matches!(
+            let is_builtin_michi = matches!(
                 tool_name.as_str(),
                 "list_bots"
                     | "create_bot"
@@ -999,11 +1200,17 @@ async fn execute_agy_loop(
                     | "save_memory"
                     | "delete_memory"
                     | "update_todos"
-            ) {
+            );
+            let is_enabled_plugin_act = plugins::is_plugin_tool(&tool_name)
+                && enabled_plugins
+                    .iter()
+                    .any(|p| p.enabled && p.tools.iter().any(|t| t == &tool_name));
+
+            if !is_builtin_michi && !is_enabled_plugin_act {
                 continue;
             }
 
-            if !bot.enabled_tools.iter().any(|t| t == &tool_name) {
+            if is_builtin_michi && !bot.enabled_tools.iter().any(|t| t == &tool_name) {
                 action_results.push(format!("[{tool_name}]: Tool is disabled on this bot."));
                 continue;
             }
@@ -1025,13 +1232,18 @@ async fn execute_agy_loop(
         }
 
         if action_results.is_empty() {
+            final_content = cleaned_text;
             break;
         }
 
         current_prompt = format!(
-            "[Michi Action Results]\n{}\n\nContinue and give your final response to the user (or emit another michi-action block if needed).",
+            "[Michi Action Results]\n{}\n\nContinue and give your concise, clean final Markdown response focusing on the verified outcome (or emit another michi-action block if needed).",
             action_results.join("\n\n")
         );
+    }
+
+    if final_content.trim().is_empty() && !last_non_empty_step.is_empty() {
+        final_content = last_non_empty_step;
     }
 
     let used_model = model.unwrap_or("agy-default").to_string();
@@ -1047,14 +1259,17 @@ async fn execute_agy_loop(
         0,
     );
 
+    let produced_files = collect_produced_files(&bot.workspace_dir, before_files, &all_traces);
+
     finalize_assistant_message(
         app,
         state,
         bot,
         assistant_msg_id,
-        full_content,
+        final_content,
         full_reasoning,
         all_traces,
+        produced_files,
         routine_id,
         Some(used_model),
         Some("AGY CLI".into()),
@@ -1107,6 +1322,7 @@ fn build_agy_initial_prompt(
     memories: &[BotMemory],
     todos: &[BotTodo],
     team_bots: &[Bot],
+    enabled_plugins: &[PluginConfig],
     incoming: &str,
 ) -> String {
     let mut prompt = format!(
@@ -1143,8 +1359,8 @@ fn build_agy_initial_prompt(
     .filter(|t| bot.enabled_tools.iter().any(|x| x == t))
     .collect();
 
-    if !enabled_michi.is_empty() {
-        prompt.push_str("\n\n[Michi Bot Team, Memory & Goal Protocol]\nFor multi-step tasks, design your goals first via `update_todos`, mark them `in_progress` and `done` as you progress. To run Michi Bot actions, output a fenced block:\n```michi-action\n{\"tool\":\"update_todos\",\"args\":{\"todos\":[{\"title\":\"Step 1\",\"status\":\"in_progress\"}]}}\n```\nAvailable Michi actions:");
+    if !enabled_michi.is_empty() || !enabled_plugins.is_empty() {
+        prompt.push_str("\n\n[Michi Bot Team, Plugins, Memory & Goal Protocol]\nFor multi-step tasks, design your goals first via `update_todos`, mark them `in_progress` and `done` as you progress. To run Michi Bot or Plugin actions, output a fenced block:\n```michi-action\n{\"tool\":\"update_todos\",\"args\":{\"todos\":[{\"title\":\"Step 1\",\"status\":\"in_progress\"}]}}\n```\nAvailable Michi & Plugin actions:");
         if enabled_michi.contains(&"update_todos") {
             prompt.push_str("\n- update_todos: {\"todos\":[{\"title\":\"...\",\"status\":\"pending|in_progress|done|failed\"}]}");
         }
@@ -1166,8 +1382,12 @@ fn build_agy_initial_prompt(
         if enabled_michi.contains(&"delete_memory") {
             prompt.push_str("\n- delete_memory: {\"key\":\"...\"}");
         }
+        for spec in plugins::get_enabled_plugin_tool_specs(enabled_plugins) {
+            prompt.push_str(&format!("\n- {}: {}", spec.name, spec.description));
+        }
     }
 
+    prompt.push_str("\n\n[Final Response Style]\nThe UI displays your progress/actions separately and collapses them when done. Keep your final response concise, clean Markdown focused on the verified answer/outcome (mention any created/modified workspace files cleanly).");
     prompt.push_str(&format!("\n\n[User Request]\n{incoming}"));
     prompt
 }
@@ -1330,6 +1550,7 @@ fn finalize_assistant_message(
     mut full_content: String,
     full_reasoning: String,
     tool_traces: Vec<InlineToolTrace>,
+    produced_files: Vec<ProducedFile>,
     routine_id: Option<String>,
     model_used: Option<String>,
     provider_used: Option<String>,
@@ -1346,6 +1567,11 @@ fn finalize_assistant_message(
         None
     } else {
         serde_json::to_string(&tool_traces).ok()
+    };
+    let produced_files_json = if produced_files.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&produced_files).ok()
     };
 
     let final_msg = ChatMessage {
@@ -1370,6 +1596,7 @@ fn finalize_assistant_message(
         output_tokens,
         tokens_per_sec,
         cost_usd,
+        produced_files_json,
     };
 
     {

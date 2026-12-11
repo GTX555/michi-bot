@@ -82,6 +82,7 @@ pub async fn stream_chat(
     messages: &[LlmMessage],
     tools: &[LlmToolSpec],
     temperature: f32,
+    reasoning_effort: Option<&str>,
     tx: mpsc::UnboundedSender<LlmStreamEvent>,
     cancel: watch::Receiver<bool>,
 ) -> Result<(), String> {
@@ -92,11 +93,29 @@ pub async fn stream_chat(
         provider.api_key.trim()
     );
 
+    let mut gen_cfg = json!({
+        "temperature": temperature
+    });
+
+    let ml = clean_model.to_lowercase();
+    if ml.contains("gemini-2.5") || ml.contains("gemini-3") || ml.contains("gemini-4") {
+        if let Some(eff) = reasoning_effort.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+            let budget = match eff {
+                "low" => Some(1024u64),
+                "medium" => Some(4096u64),
+                "high" => Some(12288u64),
+                "xhigh" | "max" => Some(24576u64),
+                _ => None,
+            };
+            if let Some(b) = budget {
+                gen_cfg["thinkingConfig"] = json!({ "thinkingBudget": b });
+            }
+        }
+    }
+
     let mut body = json!({
         "contents": build_gemini_contents(messages),
-        "generationConfig": {
-            "temperature": temperature
-        }
+        "generationConfig": gen_cfg
     });
 
     if !system_prompt.trim().is_empty() {

@@ -58,6 +58,7 @@ pub async fn stream_chat(
     messages: &[LlmMessage],
     tools: &[LlmToolSpec],
     temperature: f32,
+    reasoning_effort: Option<&str>,
     tx: mpsc::UnboundedSender<LlmStreamEvent>,
     cancel: watch::Receiver<bool>,
 ) -> Result<(), String> {
@@ -71,6 +72,7 @@ pub async fn stream_chat(
                 messages,
                 tools,
                 temperature,
+                reasoning_effort,
                 tx,
                 cancel,
             )
@@ -85,6 +87,7 @@ pub async fn stream_chat(
                 messages,
                 tools,
                 temperature,
+                reasoning_effort,
                 tx,
                 cancel,
             )
@@ -99,6 +102,7 @@ pub async fn stream_chat(
                 messages,
                 tools,
                 temperature,
+                reasoning_effort,
                 tx,
                 cancel,
             )

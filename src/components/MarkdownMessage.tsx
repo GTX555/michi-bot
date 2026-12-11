@@ -56,9 +56,27 @@ const CodeBlock: React.FC<{
   );
 };
 
-export const MarkdownMessage: React.FC<{ content: string }> = ({ content }) => {
+export const MarkdownMessage: React.FC<{
+  content: string;
+  compact?: boolean;
+  knownFiles?: string[];
+  onOpenUrl?: (url: string) => void;
+  onOpenFile?: (relativePath: string) => void;
+}> = ({ content, compact = false, knownFiles, onOpenUrl, onOpenFile }) => {
+  const knownSet = React.useMemo(() => {
+    const s = new Set<string>();
+    for (const f of knownFiles || []) {
+      s.add(f.replace(/\\/g, "/"));
+    }
+    return s;
+  }, [knownFiles]);
+
   return (
-    <div className="michi-markdown text-[13.5px] leading-relaxed break-words">
+    <div
+      className={`michi-markdown ${
+        compact ? "michi-markdown-compact text-[13.5px]" : "text-[13.5px] leading-relaxed"
+      } break-words`}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -74,6 +92,75 @@ export const MarkdownMessage: React.FC<{ content: string }> = ({ content }) => {
               );
             }
             return <pre>{children}</pre>;
+          },
+          a({ href, children, ...props }) {
+            const target = href || "";
+            const isWeb = target.startsWith("http://") || target.startsWith("https://");
+            if (isWeb && onOpenUrl) {
+              return (
+                <a
+                  {...props}
+                  href={target}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenUrl(target);
+                  }}
+                >
+                  {children}
+                </a>
+              );
+            }
+            if (target && !isWeb && !target.startsWith("#") && !target.startsWith("mailto:") && onOpenFile) {
+              return (
+                <a
+                  {...props}
+                  href={target}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenFile(target.replace(/^\.\//, ""));
+                  }}
+                >
+                  {children}
+                </a>
+              );
+            }
+            return (
+              <a {...props} href={target} target="_blank" rel="noreferrer">
+                {children}
+              </a>
+            );
+          },
+          code({ className, children, ...props }) {
+            const text =
+              typeof children === "string"
+                ? children.trim()
+                : Array.isArray(children)
+                ? children.join("").trim()
+                : "";
+            const isBlock = Boolean(className && className.includes("language-"));
+            if (!isBlock && text && onOpenFile && knownSet.has(text.replace(/^\.\//, "").replace(/\\/g, "/"))) {
+              const clean = text.replace(/^\.\//, "").replace(/\\/g, "/");
+              return (
+                <button
+                  type="button"
+                  onClick={() => onOpenFile(clean)}
+                  title={`Open ${clean} in right sidebar Preview`}
+                  className="mx-0.5 inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[0.82em] underline decoration-dotted hover:border-[var(--border-strong)]"
+                  style={{
+                    backgroundColor: "var(--code-bg)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {children}
+                </button>
+              );
+            }
+            return (
+              <code className={className} {...props}>
+                {children}
+              </code>
+            );
           },
         }}
       >

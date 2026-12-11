@@ -1,6 +1,6 @@
 [package]
 name = "michi-bot"
-version = "0.4.0"
+version = "0.5.0"
 description = "Lightweight Grok Bot-inspired Windows AI teammate workspace supporting any LLM API"
 authors = ["Luis Hauser"]
 license = "MIT"

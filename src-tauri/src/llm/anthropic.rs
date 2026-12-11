@@ -115,6 +115,7 @@ pub async fn stream_chat(
     messages: &[LlmMessage],
     tools: &[LlmToolSpec],
     temperature: f32,
+    reasoning_effort: Option<&str>,
     tx: mpsc::UnboundedSender<LlmStreamEvent>,
     cancel: watch::Receiver<bool>,
 ) -> Result<(), String> {
@@ -124,10 +125,39 @@ pub async fn stream_chat(
     let mut body = json!({
         "model": model,
         "max_tokens": 4096,
-        "temperature": temperature,
         "stream": true,
         "messages": build_anthropic_messages(messages)
     });
+
+    let ml = model.to_lowercase();
+    let supports_thinking = ml.contains("claude-3-7")
+        || ml.contains("claude-sonnet-4")
+        || ml.contains("claude-opus-4")
+        || ml.contains("claude-sonnet-5")
+        || ml.contains("claude-opus-5")
+        || ml.contains("claude-4")
+        || ml.contains("claude-5");
+
+    let effort_budget = reasoning_effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto")
+        .and_then(|eff| match eff {
+            "low" => Some(2048u64),
+            "medium" => Some(6144u64),
+            "high" => Some(12288u64),
+            "xhigh" | "max" => Some(20480u64),
+            _ => None,
+        });
+
+    if let (true, Some(budget)) = (supports_thinking, effort_budget) {
+        body["thinking"] = json!({
+            "type": "enabled",
+            "budget_tokens": budget
+        });
+        body["max_tokens"] = json!(budget + 4096);
+    } else {
+        body["temperature"] = json!(temperature);
+    }
 
     if !system_prompt.trim().is_empty() {
         body["system"] = json!(system_prompt);

@@ -9,9 +9,12 @@ import type {
   Bot,
   BotTodo,
   ChatMessage,
+  CustomCommand,
   InlineToolTrace,
   MainView,
   PendingApproval,
+  PluginConfig,
+  PreviewTarget,
   ProviderConfig,
   RightPanelMode,
   SessionMetrics,
@@ -22,6 +25,7 @@ import type {
 } from "./types";
 import { api } from "./lib/api";
 import { MICHI_LOGO } from "./lib/avatars";
+import { groupAgyModels, parseModelEffort, resolveVariantForEffort, type EffortLevel } from "./lib/modelGroups";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { ChatPane, type LiveStreamState } from "./components/ChatPane";
@@ -34,6 +38,9 @@ import { SettingsView } from "./components/SettingsView";
 import { CommandPalette } from "./components/CommandPalette";
 import { AgentOverview } from "./components/AgentOverview";
 import { TelemetryBar } from "./components/TelemetryBar";
+import { PreviewPane } from "./components/PreviewPane";
+import { PluginsView } from "./components/PluginsView";
+import { SlashCommandsModal } from "./components/SlashCommandsModal";
 
 const EMPTY_SESSION_METRICS: SessionMetrics = {
   totalApiCostUsd: 0,
@@ -80,6 +87,13 @@ export function App() {
   const [liveMetricsByBot, setLiveMetricsByBot] = useState<
     Record<string, { tokensPerSec: number; outputTokens: number }>
   >({});
+  const [customCommands, setCustomCommands] = useState<CustomCommand[]>([]);
+  const [plugins, setPlugins] = useState<PluginConfig[]>([]);
+  const [showSlashCommands, setShowSlashCommands] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [inspectorInitialTab, setInspectorInitialTab] = useState<
+    "files" | "goals" | "activity" | "memory" | undefined
+  >(undefined);
 
   const refreshAgyUsage = useCallback(() => {
     api
@@ -118,6 +132,8 @@ export function App() {
         setSections(boot.sections);
         setBots(boot.bots);
         setPendingApprovals(boot.pendingApprovals);
+        if (boot.customCommands) setCustomCommands(boot.customCommands);
+        if (boot.plugins) setPlugins(boot.plugins);
         if (boot.sessionMetrics) {
           setSessionMetrics(boot.sessionMetrics);
         }
@@ -205,7 +221,14 @@ export function App() {
     listen<{ botId: string; token: string }>("chat:token", (e) => {
       const { botId, token } = e.payload;
       setLiveStreams((prev) => {
-        const cur = prev[botId] || { botId, content: "", reasoning: "", traces: [] };
+        const cur = prev[botId] || {
+          botId,
+          content: "",
+          reasoning: "",
+          progressNotes: [],
+          traces: [],
+          startedAt: Date.now(),
+        };
         return { ...prev, [botId]: { ...cur, content: cur.content + token } };
       });
     }).then((u) => unsubs.push(u));
@@ -213,8 +236,37 @@ export function App() {
     listen<{ botId: string; token: string }>("chat:reasoning", (e) => {
       const { botId, token } = e.payload;
       setLiveStreams((prev) => {
-        const cur = prev[botId] || { botId, content: "", reasoning: "", traces: [] };
+        const cur = prev[botId] || {
+          botId,
+          content: "",
+          reasoning: "",
+          progressNotes: [],
+          traces: [],
+          startedAt: Date.now(),
+        };
         return { ...prev, [botId]: { ...cur, reasoning: cur.reasoning + token } };
+      });
+    }).then((u) => unsubs.push(u));
+
+    listen<{ botId: string; text: string }>("chat:step_progress", (e) => {
+      const { botId, text } = e.payload;
+      setLiveStreams((prev) => {
+        const cur = prev[botId] || {
+          botId,
+          content: "",
+          reasoning: "",
+          progressNotes: [],
+          traces: [],
+          startedAt: Date.now(),
+        };
+        return {
+          ...prev,
+          [botId]: {
+            ...cur,
+            content: "",
+            progressNotes: text.trim() ? [...cur.progressNotes, text.trim()] : cur.progressNotes,
+          },
+        };
       });
     }).then((u) => unsubs.push(u));
 
@@ -225,7 +277,9 @@ export function App() {
           botId: rec.botId,
           content: "",
           reasoning: "",
+          progressNotes: [],
           traces: [],
+          startedAt: Date.now(),
         };
         const nextTrace: InlineToolTrace = {
           id: rec.id,
@@ -381,7 +435,9 @@ export function App() {
         botId: activeBot.id,
         content: "",
         reasoning: "",
+        progressNotes: [],
         traces: [],
+        startedAt: Date.now(),
       },
     }));
     try {
@@ -395,6 +451,20 @@ export function App() {
       setErrorBanner(String(err));
     }
   };
+
+  const openPreviewUrl = useCallback((url: string) => {
+    let clean = url.trim();
+    if (clean.startsWith("localhost")) clean = `http://${clean}`;
+    setPreviewTarget({ mode: "url", url: clean });
+    setRightPanel("preview");
+    setActiveView("chat");
+  }, []);
+
+  const openPreviewFile = useCallback((relativePath: string) => {
+    setPreviewTarget({ mode: "file", relativePath });
+    setRightPanel("preview");
+    setActiveView("chat");
+  }, []);
 
   const handleToggleTheme = async () => {
     if (!settings) return;
@@ -420,15 +490,19 @@ export function App() {
       workspaceDir: bot.workspaceDir,
       approvalMode: bot.approvalMode,
       enabledTools: bot.enabledTools,
+      reasoningEffort: bot.reasoningEffort ?? null,
     });
     setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
   };
 
   const handleQuickSwitchModel = async (
     providerId: string | null,
-    model: string | null
+    model: string | null,
+    reasoningEffort?: string | null
   ) => {
     if (!activeBot) return;
+    const nextEffort =
+      reasoningEffort !== undefined ? reasoningEffort : activeBot.reasoningEffort ?? null;
     const updated = await api.updateBot({
       id: activeBot.id,
       name: activeBot.name,
@@ -445,8 +519,84 @@ export function App() {
       workspaceDir: activeBot.workspaceDir,
       approvalMode: activeBot.approvalMode,
       enabledTools: activeBot.enabledTools,
+      reasoningEffort: nextEffort,
     });
     setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+  };
+
+  const handleRunBuiltinSlashCommand = async (name: string, args: string) => {
+    switch (name) {
+      case "preview": {
+        const trimmed = args.trim();
+        if (!trimmed) {
+          setRightPanel((cur) => (cur === "preview" ? "none" : "preview"));
+          return;
+        }
+        if (
+          trimmed.startsWith("http://") ||
+          trimmed.startsWith("https://") ||
+          trimmed.startsWith("localhost")
+        ) {
+          openPreviewUrl(trimmed);
+        } else {
+          openPreviewFile(trimmed);
+        }
+        return;
+      }
+      case "clear": {
+        if (activeBot) {
+          await api.clearMessages(activeBot.id);
+          setMessagesByBot((prev) => ({ ...prev, [activeBot.id]: [] }));
+        }
+        return;
+      }
+      case "files":
+        setInspectorInitialTab("files");
+        setRightPanel("computer");
+        return;
+      case "goals":
+        setInspectorInitialTab("goals");
+        setRightPanel("computer");
+        return;
+      case "overview":
+        setActiveView("overview");
+        return;
+      case "plugins":
+        setActiveView("plugins");
+        return;
+      case "commands":
+        setShowSlashCommands(true);
+        return;
+      case "new":
+        setShowNewBot(true);
+        return;
+      case "effort": {
+        if (!activeBot) return;
+        const clean = args.trim().toLowerCase();
+        const valid = ["auto", "low", "medium", "high", "xhigh", "max"].includes(clean)
+          ? clean
+          : "high";
+        const usingAgy =
+          activeBot.providerId === "agy-cli" ||
+          (!activeBot.providerId && settings?.engineMode === "agy");
+        if (usingAgy && agyStatus?.models?.length) {
+          const parsed = parseModelEffort(activeBot.model);
+          const groups = groupAgyModels(agyStatus.models);
+          const grp = groups.find((g) => g.familyId === parsed.familyId);
+          if (grp && valid !== "auto") {
+            const res = resolveVariantForEffort(grp, valid as EffortLevel);
+            await handleQuickSwitchModel("agy-cli", res.modelId, res.snappedEffort);
+            return;
+          }
+        }
+        await handleQuickSwitchModel(
+          activeBot.providerId,
+          activeBot.model,
+          valid === "auto" ? null : valid
+        );
+        return;
+      }
+    }
   };
 
   const handleToggleSectionCollapse = async (sec: SidebarSection) => {
@@ -510,6 +660,7 @@ export function App() {
             pendingApprovals={pendingApprovals}
             hasConfiguredProvider={hasConfiguredProvider}
             updateAvailable={Boolean(updateInfo?.updateAvailable)}
+            enabledPluginsCount={plugins.filter((p) => p.enabled).length}
             onSelectBot={(id) => {
               setActiveBotId(id);
               setActiveView("chat");
@@ -581,11 +732,13 @@ export function App() {
               liveStream={liveStreams[activeBot.id] || null}
               pendingApprovals={pendingApprovals}
               providers={providers}
+              customCommands={customCommands}
               defaultProviderId={settings.defaultProviderId}
               defaultModel={settings.defaultModel}
               engineMode={settings.engineMode}
               agyStatus={agyStatus}
               agyDefaultModel={settings.agyDefaultModel}
+              agyEffort={settings.agyEffort}
               hasConfiguredProvider={hasConfiguredProvider}
               rightPanel={rightPanel}
               errorBanner={errorBanner}
@@ -595,10 +748,6 @@ export function App() {
               onClearChat={async () => {
                 await api.clearMessages(activeBot.id);
                 setMessagesByBot((prev) => ({ ...prev, [activeBot.id]: [] }));
-              }}
-              onClearTodos={async () => {
-                await api.clearTodos(activeBot.id);
-                setTodosByBot((prev) => ({ ...prev, [activeBot.id]: [] }));
               }}
               onResolveApproval={async (id, decision) => {
                 await api.resolveApproval(id, decision);
@@ -613,12 +762,30 @@ export function App() {
               onRefreshAgy={refreshAgyStatus}
               onOpenProviders={() => setActiveView("providers")}
               onOpenSettings={() => setActiveView("settings")}
+              onOpenSlashCommands={() => setShowSlashCommands(true)}
+              onRunBuiltinSlashCommand={handleRunBuiltinSlashCommand}
+              onOpenPreviewUrl={openPreviewUrl}
+              onOpenPreviewFile={openPreviewFile}
             />
 
             {rightPanel === "computer" && (
               <InspectorPane
                 bot={activeBot}
                 todos={todosByBot[activeBot.id] || []}
+                initialTab={inspectorInitialTab}
+                onPreviewFile={openPreviewFile}
+                onClose={() => {
+                  setInspectorInitialTab(undefined);
+                  setRightPanel("none");
+                }}
+              />
+            )}
+
+            {rightPanel === "preview" && (
+              <PreviewPane
+                bot={activeBot}
+                target={previewTarget}
+                onChangeTarget={setPreviewTarget}
                 onClose={() => setRightPanel("none")}
               />
             )}
@@ -680,6 +847,13 @@ export function App() {
           />
         )}
 
+        {activeView === "plugins" && (
+          <PluginsView
+            plugins={plugins}
+            onPluginsChanged={setPlugins}
+          />
+        )}
+
         {activeView === "settings" && (
           <SettingsView
             settings={settings}
@@ -689,6 +863,7 @@ export function App() {
             onRefreshAgy={refreshAgyStatus}
             onUpdateInfoChanged={setUpdateInfo}
             onSettingsChanged={setSettings}
+            onOpenSlashCommands={() => setShowSlashCommands(true)}
           />
         )}
       </div>
@@ -730,6 +905,19 @@ export function App() {
             setActiveView("chat");
             setRightPanel((m) => (m === "computer" ? "none" : "computer"));
           }}
+          onTogglePreview={() => {
+            setActiveView("chat");
+            setRightPanel((m) => (m === "preview" ? "none" : "preview"));
+          }}
+          onOpenSlashCommands={() => setShowSlashCommands(true)}
+        />
+      )}
+
+      {showSlashCommands && (
+        <SlashCommandsModal
+          commands={customCommands}
+          onClose={() => setShowSlashCommands(false)}
+          onChanged={setCustomCommands}
         />
       )}
     </div>

@@ -6,9 +6,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
 use crate::models::{
-    AppSettings, Bot, BotMemory, BotTemplate, BotTodo, ChatMessage, CreateBotInput, ProviderConfig,
-    Routine, RoutineRun, SaveRoutineInput, SidebarSection, TeamEvent, TodoInput,
-    ToolExecutionRecord, UpdateBotInput,
+    AppSettings, Bot, BotMemory, BotTemplate, BotTodo, ChatMessage, CreateBotInput, CustomCommand,
+    PluginConfig, ProviderConfig, Routine, RoutineRun, SaveCustomCommandInput, SavePluginInput,
+    SaveRoutineInput, SidebarSection, TeamEvent, TodoInput, ToolExecutionRecord, UpdateBotInput,
 };
 
 pub fn now_iso() -> String {
@@ -29,6 +29,7 @@ pub fn init_db(app_data_dir: &Path) -> Result<Connection, String> {
     migrate_v2_remove_presets(&conn)?;
     migrate_v3_agy_and_team(&conn)?;
     migrate_v4_attachments_todos_metrics(&conn)?;
+    migrate_v5_v050(&conn)?;
 
     Ok(conn)
 }
@@ -78,6 +79,7 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
             enabled_tools_json TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'idle',
             agy_conversation_id TEXT,
+            reasoning_effort TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -100,9 +102,32 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
             output_tokens INTEGER,
             tokens_per_sec REAL,
             cost_usd REAL,
+            produced_files_json TEXT,
             FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_messages_bot_created ON messages(bot_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS custom_commands (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            description TEXT NOT NULL DEFAULT '',
+            prompt_template TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS plugins (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            category TEXT NOT NULL,
+            description TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            config_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'disconnected',
+            last_error TEXT,
+            updated_at TEXT NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS bot_todos (
             id TEXT PRIMARY KEY,
@@ -529,6 +554,87 @@ pub fn migrate_v4_attachments_todos_metrics(conn: &Connection) -> Result<(), Str
     Ok(())
 }
 
+pub fn migrate_v5_v050(conn: &Connection) -> Result<(), String> {
+    if !has_column(conn, "bots", "reasoning_effort") {
+        conn.execute("ALTER TABLE bots ADD COLUMN reasoning_effort TEXT", [])
+            .map_err(|e| format!("Failed adding bots.reasoning_effort: {e}"))?;
+    }
+    if !has_column(conn, "messages", "produced_files_json") {
+        conn.execute("ALTER TABLE messages ADD COLUMN produced_files_json TEXT", [])
+            .map_err(|e| format!("Failed adding messages.produced_files_json: {e}"))?;
+    }
+
+    // Seed built-in extensible plugin catalog
+    for plugin in crate::plugins::default_plugin_catalog() {
+        conn.execute(
+            "INSERT OR IGNORE INTO plugins (id, name, kind, category, description, enabled, config_json, status, last_error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                plugin.id,
+                plugin.name,
+                plugin.kind,
+                plugin.category,
+                plugin.description,
+                plugin.enabled as i32,
+                plugin.config_json,
+                plugin.status,
+                plugin.last_error,
+                plugin.updated_at
+            ],
+        )
+        .map_err(|e| format!("Failed seeding plugin '{}': {e}", plugin.id))?;
+    }
+
+    // Seed 3 starter custom "/" slash commands once
+    let done: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'migrated_v5_commands'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+
+    if done.is_none() {
+        let now = now_iso();
+        let starters = [
+            (
+                "cmd-summarize",
+                "summarize",
+                "Summarize text, URLs, or workspace files concisely",
+                "Summarize the following clearly with key takeaways and action items:\n\n{{args}}",
+            ),
+            (
+                "cmd-review",
+                "review",
+                "Review code or workspace changes for bugs and edge cases",
+                "Review the specified files or code carefully for correctness bugs, security issues, and missing edge cases. Be concise and list findings by severity:\n\n{{args}}",
+            ),
+            (
+                "cmd-plan",
+                "plan",
+                "Break down a goal into concrete milestones with update_todos",
+                "Design a step-by-step plan using `update_todos` before executing. Goal:\n\n{{args}}",
+            ),
+        ];
+        for (id, name, desc, tpl) in starters {
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO custom_commands (id, name, description, prompt_template, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                params![id, name, desc, tpl, now],
+            );
+        }
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('migrated_v5_commands', '1')
+             ON CONFLICT(key) DO UPDATE SET value = '1'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
 pub fn get_settings(conn: &Connection, app_data_dir: &Path) -> Result<AppSettings, String> {
     let val: Option<String> = conn
         .query_row(
@@ -782,8 +888,9 @@ fn map_bot_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bot> {
         enabled_tools,
         status: row.get(17)?,
         agy_conversation_id: row.get(18)?,
-        created_at: row.get(19)?,
-        updated_at: row.get(20)?,
+        reasoning_effort: row.get(19)?,
+        created_at: row.get(20)?,
+        updated_at: row.get(21)?,
     })
 }
 
@@ -793,7 +900,7 @@ pub fn list_bots(conn: &Connection) -> Result<Vec<Bot>, String> {
             "SELECT id, name, role, avatar_shape, accent_color, section_id,
                     is_primary, is_pinned, sort_order, system_prompt, provider_id, model,
                     temperature, max_steps, workspace_dir, approval_mode, enabled_tools_json,
-                    status, agy_conversation_id, created_at, updated_at
+                    status, agy_conversation_id, reasoning_effort, created_at, updated_at
              FROM bots ORDER BY is_primary DESC, sort_order ASC, created_at ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -810,7 +917,7 @@ pub fn get_bot(conn: &Connection, id: &str) -> Result<Option<Bot>, String> {
         "SELECT id, name, role, avatar_shape, accent_color, section_id,
                 is_primary, is_pinned, sort_order, system_prompt, provider_id, model,
                 temperature, max_steps, workspace_dir, approval_mode, enabled_tools_json,
-                status, agy_conversation_id, created_at, updated_at
+                status, agy_conversation_id, reasoning_effort, created_at, updated_at
          FROM bots WHERE id = ?1",
         params![id],
         map_bot_row,
@@ -831,7 +938,7 @@ pub fn find_bot_by_name_or_id(conn: &Connection, query: &str) -> Result<Option<B
         "SELECT id, name, role, avatar_shape, accent_color, section_id,
                 is_primary, is_pinned, sort_order, system_prompt, provider_id, model,
                 temperature, max_steps, workspace_dir, approval_mode, enabled_tools_json,
-                status, agy_conversation_id, created_at, updated_at
+                status, agy_conversation_id, reasoning_effort, created_at, updated_at
          FROM bots WHERE LOWER(TRIM(name)) = LOWER(?1) LIMIT 1",
         params![clean],
         map_bot_row,
@@ -895,8 +1002,8 @@ pub fn create_bot(
             id, name, role, avatar_shape, accent_color, section_id,
             is_primary, is_pinned, sort_order, system_prompt, provider_id, model,
             temperature, max_steps, workspace_dir, approval_mode, enabled_tools_json,
-            status, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'idle', ?16, ?16)",
+            status, reasoning_effort, created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'idle', ?16, ?17, ?17)",
         params![
             id,
             input.name.trim(),
@@ -913,6 +1020,7 @@ pub fn create_bot(
             ws_dir.to_string_lossy().to_string(),
             input.approval_mode.unwrap_or_else(|| "sensitive".into()),
             tools_json,
+            input.reasoning_effort.filter(|s| !s.trim().is_empty()),
             now
         ],
     )
@@ -946,8 +1054,9 @@ pub fn update_bot(conn: &Connection, input: UpdateBotInput) -> Result<Bot, Strin
             workspace_dir = ?12,
             approval_mode = ?13,
             enabled_tools_json = ?14,
-            updated_at = ?15
-         WHERE id = ?16",
+            reasoning_effort = ?15,
+            updated_at = ?16
+         WHERE id = ?17",
         params![
             input.name.trim(),
             input.role.trim(),
@@ -967,6 +1076,7 @@ pub fn update_bot(conn: &Connection, input: UpdateBotInput) -> Result<Bot, Strin
             },
             input.approval_mode,
             tools_json,
+            input.reasoning_effort.filter(|s| !s.trim().is_empty()),
             now,
             input.id
         ],
@@ -1041,6 +1151,7 @@ pub fn import_bot_template(
             max_steps: Some(tpl.max_steps),
             approval_mode: Some(tpl.approval_mode),
             enabled_tools: Some(tpl.enabled_tools),
+            reasoning_effort: None,
         },
     )
 }
@@ -1054,7 +1165,7 @@ pub fn list_messages(
         .prepare(
             "SELECT id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id,
                     sender_bot_id, sender_bot_name, attachments_json, model_used, provider_used,
-                    input_tokens, output_tokens, tokens_per_sec, cost_usd
+                    input_tokens, output_tokens, tokens_per_sec, cost_usd, produced_files_json
              FROM messages WHERE bot_id = ?1 ORDER BY created_at DESC LIMIT ?2",
         )
         .map_err(|e| e.to_string())?;
@@ -1078,6 +1189,7 @@ pub fn list_messages(
                 output_tokens: row.get::<_, Option<i64>>(14)?.map(|v| v.max(0) as u64),
                 tokens_per_sec: row.get(15)?,
                 cost_usd: row.get(16)?,
+                produced_files_json: row.get(17)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -1094,8 +1206,8 @@ pub fn insert_message(conn: &Connection, msg: &ChatMessage) -> Result<(), String
         "INSERT INTO messages (
             id, bot_id, role, content, reasoning, tool_calls_json, created_at, routine_id,
             sender_bot_id, sender_bot_name, attachments_json, model_used, provider_used,
-            input_tokens, output_tokens, tokens_per_sec, cost_usd
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            input_tokens, output_tokens, tokens_per_sec, cost_usd, produced_files_json
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             msg.id,
             msg.bot_id,
@@ -1113,7 +1225,8 @@ pub fn insert_message(conn: &Connection, msg: &ChatMessage) -> Result<(), String
             msg.input_tokens.map(|v| v as i64),
             msg.output_tokens.map(|v| v as i64),
             msg.tokens_per_sec,
-            msg.cost_usd
+            msg.cost_usd,
+            msg.produced_files_json
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -1658,6 +1771,268 @@ pub fn list_routine_runs(
     Ok(out)
 }
 
+// ---------- Custom "/" Slash Commands ----------
+
+pub fn list_custom_commands(conn: &Connection) -> Result<Vec<CustomCommand>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, description, prompt_template, created_at, updated_at
+             FROM custom_commands ORDER BY LOWER(name) ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(CustomCommand {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                prompt_template: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+pub fn save_custom_command(
+    conn: &Connection,
+    input: SaveCustomCommandInput,
+) -> Result<CustomCommand, String> {
+    let clean_name = input
+        .name
+        .trim()
+        .trim_start_matches('/')
+        .to_lowercase()
+        .replace(' ', "-");
+    if clean_name.is_empty()
+        || !clean_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(
+            "Command name must use only letters, numbers, '-' or '_' (e.g. summarize, code-review)."
+                .into(),
+        );
+    }
+    if input.prompt_template.trim().is_empty() {
+        return Err("Prompt template cannot be empty.".into());
+    }
+    let id = input
+        .id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("cmd-{}", Uuid::new_v4().simple()));
+    let now = now_iso();
+
+    conn.execute(
+        "INSERT INTO custom_commands (id, name, description, prompt_template, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            description = excluded.description,
+            prompt_template = excluded.prompt_template,
+            updated_at = excluded.updated_at",
+        params![
+            id,
+            clean_name,
+            input.description.trim(),
+            input.prompt_template.trim(),
+            now
+        ],
+    )
+    .map_err(|e| {
+        if e.to_string().contains("UNIQUE") {
+            format!("A command named '/{clean_name}' already exists.")
+        } else {
+            e.to_string()
+        }
+    })?;
+
+    conn.query_row(
+        "SELECT id, name, description, prompt_template, created_at, updated_at
+         FROM custom_commands WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(CustomCommand {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                prompt_template: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn delete_custom_command(conn: &Connection, id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM custom_commands WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ---------- Extensible Plugins ----------
+
+fn map_plugin_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PluginConfig> {
+    let kind: String = row.get(2)?;
+    Ok(PluginConfig {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        tools: crate::plugins::tools_for_plugin_kind(&kind),
+        kind,
+        category: row.get(3)?,
+        description: row.get(4)?,
+        enabled: row.get::<_, i32>(5)? != 0,
+        config_json: row.get(6)?,
+        status: row.get(7)?,
+        last_error: row.get(8)?,
+        updated_at: row.get(9)?,
+    })
+}
+
+pub fn list_plugins(conn: &Connection) -> Result<Vec<PluginConfig>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, kind, category, description, enabled, config_json, status, last_error, updated_at
+             FROM plugins ORDER BY category ASC, name ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], map_plugin_row)
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+pub fn get_plugin(conn: &Connection, id: &str) -> Result<Option<PluginConfig>, String> {
+    conn.query_row(
+        "SELECT id, name, kind, category, description, enabled, config_json, status, last_error, updated_at
+         FROM plugins WHERE id = ?1",
+        params![id],
+        map_plugin_row,
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+pub fn list_enabled_plugins(conn: &Connection) -> Result<Vec<PluginConfig>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, kind, category, description, enabled, config_json, status, last_error, updated_at
+             FROM plugins WHERE enabled = 1 ORDER BY name ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], map_plugin_row)
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+pub fn save_plugin(conn: &Connection, input: SavePluginInput) -> Result<PluginConfig, String> {
+    let now = now_iso();
+    let existing = get_plugin(conn, &input.id)?;
+    if let Some(cur) = existing {
+        let next_name = input
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&cur.name)
+            .to_string();
+        let next_desc = input
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&cur.description)
+            .to_string();
+        conn.execute(
+            "UPDATE plugins SET name = ?1, description = ?2, enabled = ?3, config_json = ?4, updated_at = ?5 WHERE id = ?6",
+            params![next_name, next_desc, input.enabled as i32, input.config_json, now, input.id],
+        )
+        .map_err(|e| e.to_string())?;
+        return get_plugin(conn, &input.id)?.ok_or_else(|| "Plugin missing after save".into());
+    }
+
+    let id = if input.id.trim().is_empty() {
+        format!("plug-{}", Uuid::new_v4().simple())
+    } else {
+        input.id.trim().to_string()
+    };
+    let name = input
+        .name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Custom Plugin".into());
+    let kind = input
+        .kind
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "custom_webhook".into());
+    let category = input
+        .category
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Custom".into());
+    let description = input
+        .description
+        .unwrap_or_else(|| "Custom HTTP API or webhook tool".into());
+
+    conn.execute(
+        "INSERT INTO plugins (id, name, kind, category, description, enabled, config_json, status, last_error, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'disconnected', NULL, ?8)",
+        params![id, name, kind, category, description, input.enabled as i32, input.config_json, now],
+    )
+    .map_err(|e| e.to_string())?;
+
+    get_plugin(conn, &id)?.ok_or_else(|| "Inserted plugin missing".into())
+}
+
+pub fn update_plugin_status(
+    conn: &Connection,
+    id: &str,
+    status: &str,
+    last_error: Option<&str>,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE plugins SET status = ?1, last_error = ?2, updated_at = ?3 WHERE id = ?4",
+        params![status, last_error, now_iso(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn update_plugin_config_and_status(
+    conn: &Connection,
+    id: &str,
+    enabled: bool,
+    config_json: &str,
+    status: &str,
+    last_error: Option<&str>,
+) -> Result<PluginConfig, String> {
+    conn.execute(
+        "UPDATE plugins SET enabled = ?1, config_json = ?2, status = ?3, last_error = ?4, updated_at = ?5 WHERE id = ?6",
+        params![enabled as i32, config_json, status, last_error, now_iso(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    get_plugin(conn, id)?.ok_or_else(|| "Plugin not found".into())
+}
+
+pub fn delete_plugin(conn: &Connection, id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM plugins WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1671,12 +2046,20 @@ mod tests {
         migrate_v2_remove_presets(&conn).unwrap();
         migrate_v3_agy_and_team(&conn).unwrap();
         migrate_v4_attachments_todos_metrics(&conn).unwrap();
+        migrate_v5_v050(&conn).unwrap();
 
         let bots = list_bots(&conn).unwrap();
         assert!(bots.is_empty());
 
         let providers = list_providers(&conn).unwrap();
         assert!(providers.len() >= 7);
+
+        let plugins = list_plugins(&conn).unwrap();
+        assert!(plugins.iter().any(|p| p.kind == "gmail"));
+        assert_eq!(plugins.len(), 9);
+
+        let cmds = list_custom_commands(&conn).unwrap();
+        assert!(cmds.iter().any(|c| c.name == "summarize"));
 
         let sections = list_sections(&conn).unwrap();
         assert_eq!(sections.len(), 1);
@@ -1697,9 +2080,11 @@ mod tests {
                 max_steps: None,
                 approval_mode: None,
                 enabled_tools: None,
+                reasoning_effort: Some("high".into()),
             },
         )
         .unwrap();
+        assert_eq!(created.reasoning_effort.as_deref(), Some("high"));
 
         let mem = upsert_memory(&conn, &created.id, "user_name", "Luis").unwrap();
         assert_eq!(mem.content, "Luis");

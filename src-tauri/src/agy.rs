@@ -415,8 +415,18 @@ pub async fn run_agy_prompt(
     if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
         cmd.arg("--model").arg(m.trim());
     }
-    if let Some(eff) = effort.filter(|s| !s.trim().is_empty()) {
-        cmd.arg("--effort").arg(eff.trim());
+    let model_has_effort = model
+        .map(|m| {
+            let ml = m.trim().to_lowercase();
+            ["-low", "-medium", "-high", "-xhigh", "-max"]
+                .iter()
+                .any(|suf| ml.ends_with(suf))
+        })
+        .unwrap_or(false);
+    if !model_has_effort {
+        if let Some(eff) = effort.filter(|s| !s.trim().is_empty() && s.trim() != "auto") {
+            cmd.arg("--effort").arg(eff.trim());
+        }
     }
     if let Some(conv) = conversation_id.filter(|s| !s.trim().is_empty()) {
         cmd.arg("--conversation").arg(conv.trim());
@@ -539,6 +549,26 @@ pub async fn run_agy_prompt(
                                     tool_name,
                                     arguments_json,
                                 } => {
+                                    // Harness separation: move intermediate pre-tool commentary into progress
+                                    if !streamed_text.trim().is_empty() {
+                                        let moved = streamed_text.trim().to_string();
+                                        if !reasoning_text.is_empty() {
+                                            reasoning_text.push_str("\n\n");
+                                        }
+                                        reasoning_text.push_str(&moved);
+                                        if emit_tokens {
+                                            let _ = app.emit(
+                                                "chat:step_progress",
+                                                json!({
+                                                    "botId": bot_id,
+                                                    "text": moved
+                                                }),
+                                            );
+                                        }
+                                    }
+                                    streamed_text.clear();
+                                    first_token_at = None;
+
                                     let exec_id = Uuid::new_v4().to_string();
                                     let rec = ToolExecutionRecord {
                                         id: exec_id.clone(),

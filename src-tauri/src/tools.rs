@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
 use chrono::{DateTime, Local};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
@@ -10,10 +12,14 @@ use uuid::Uuid;
 use crate::agent::{self, DelegationContext};
 use crate::db;
 use crate::llm::LlmToolSpec;
-use crate::models::{CreateBotInput, TeamEvent, TodoInput, WorkspaceFileEntry};
+use crate::models::{
+    CreateBotInput, TeamEvent, TodoInput, WorkspaceFileEntry, WorkspaceFilePreview,
+};
 use crate::state::AppState;
 
 const MAX_READ_BYTES: usize = 64 * 1024;
+const MAX_PREVIEW_TEXT_BYTES: usize = 512 * 1024;
+const MAX_PREVIEW_BIN_BYTES: usize = 10 * 1024 * 1024;
 const MAX_CMD_BYTES: usize = 32 * 1024;
 const MAX_WEB_BYTES: usize = 24 * 1024;
 
@@ -24,11 +30,17 @@ pub fn requires_approval(policy: &str, tool_name: &str, is_session_approved: boo
     match policy {
         "autonomous" => false,
         "always" => true,
-        _ => matches!(tool_name, "run_command" | "write_file" | "delete_file"),
+        _ => {
+            matches!(tool_name, "run_command" | "write_file" | "delete_file")
+                || crate::plugins::is_sensitive_plugin_tool(tool_name)
+        }
     }
 }
 
 pub fn summarize_tool_call(tool_name: &str, args: &Value) -> String {
+    if let Some(plug_sum) = crate::plugins::summarize_plugin_tool(tool_name, args) {
+        return plug_sum;
+    }
     match tool_name {
         "run_command" => {
             let cmd = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
@@ -437,6 +449,93 @@ pub fn read_workspace_file_plain(workspace_root: &Path, rel_path: &str) -> Resul
     Ok(text)
 }
 
+pub fn read_workspace_file_preview(
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<WorkspaceFilePreview, String> {
+    let target = resolve_workspace_path(workspace_root, rel_path)?;
+    if !target.exists() || !target.is_file() {
+        return Err(format!("File not found: {rel_path}"));
+    }
+    let meta = fs::metadata(&target).map_err(|e| format!("Failed stating file: {e}"))?;
+    let size_bytes = meta.len();
+    let name = target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| rel_path.to_string());
+    let ext = target
+        .extension()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+
+    let (mime_type, is_binary_kind) = match ext.as_str() {
+        "png" => ("image/png", true),
+        "jpg" | "jpeg" => ("image/jpeg", true),
+        "gif" => ("image/gif", true),
+        "webp" => ("image/webp", true),
+        "bmp" => ("image/bmp", true),
+        "ico" => ("image/x-icon", true),
+        "svg" => ("image/svg+xml", false),
+        "pdf" => ("application/pdf", true),
+        "html" | "htm" => ("text/html", false),
+        "css" => ("text/css", false),
+        "js" | "mjs" | "cjs" => ("text/javascript", false),
+        "ts" | "tsx" => ("text/typescript", false),
+        "json" => ("application/json", false),
+        "md" | "mdx" | "markdown" => ("text/markdown", false),
+        "csv" => ("text/csv", false),
+        "xml" => ("application/xml", false),
+        _ => ("text/plain", false),
+    };
+
+    if is_binary_kind {
+        if size_bytes as usize > MAX_PREVIEW_BIN_BYTES {
+            return Err("Binary file exceeds 10 MB preview limit".into());
+        }
+        let bytes = fs::read(&target).map_err(|e| format!("Failed reading file: {e}"))?;
+        let b64 = BASE64_STANDARD.encode(&bytes);
+        return Ok(WorkspaceFilePreview {
+            relative_path: rel_path.replace('\\', "/"),
+            name,
+            mime_type: mime_type.into(),
+            size_bytes,
+            is_binary: true,
+            text_content: None,
+            data_url: Some(format!("data:{mime_type};base64,{b64}")),
+        });
+    }
+
+    let bytes = fs::read(&target).map_err(|e| format!("Failed reading file: {e}"))?;
+    let truncated = bytes.len() > MAX_PREVIEW_TEXT_BYTES;
+    let slice = if truncated {
+        &bytes[..MAX_PREVIEW_TEXT_BYTES]
+    } else {
+        &bytes[..]
+    };
+    let mut text = String::from_utf8_lossy(slice).to_string();
+    if truncated {
+        text.push_str("\n\n[Preview truncated at 512 KB]");
+    }
+    let data_url = if ext == "svg" {
+        Some(format!(
+            "data:image/svg+xml;base64,{}",
+            BASE64_STANDARD.encode(&bytes)
+        ))
+    } else {
+        None
+    };
+
+    Ok(WorkspaceFilePreview {
+        relative_path: rel_path.replace('\\', "/"),
+        name,
+        mime_type: mime_type.into(),
+        size_bytes,
+        is_binary: false,
+        text_content: Some(text),
+        data_url,
+    })
+}
+
 pub async fn execute_tool(
     app: &AppHandle,
     state: &AppState,
@@ -735,6 +834,7 @@ pub async fn execute_tool(
                         max_steps: None,
                         approval_mode: None,
                         enabled_tools: None,
+                        reasoning_effort: None,
                     },
                 )?;
                 let ev = TeamEvent {
@@ -953,7 +1053,13 @@ pub async fn execute_tool(
                 Ok(format!("Updated {} goal(s):\n{}", updated.len(), lines.join("\n")))
             }
         }
-        other => Err(format!("Unknown tool: {other}")),
+        other => {
+            if crate::plugins::is_plugin_tool(other) {
+                crate::plugins::execute_plugin_tool(state, other, args).await
+            } else {
+                Err(format!("Unknown tool: {other}"))
+            }
+        }
     }
 }
 

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Download,
   ExternalLink,
+  Slash,
 } from "lucide-react";
 import type {
   AgyCliStatus,
@@ -29,6 +30,7 @@ interface SettingsViewProps {
   onRefreshAgy: () => void;
   onUpdateInfoChanged: (info: UpdateInfo) => void;
   onSettingsChanged: (settings: AppSettings) => void;
+  onOpenSlashCommands?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -39,6 +41,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRefreshAgy,
   onUpdateInfoChanged,
   onSettingsChanged,
+  onOpenSlashCommands,
 }) => {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -145,7 +148,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 App Updates
               </div>
               <div className="mt-0.5 font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
-                Installed: v{updateInfo?.currentVersion || "0.4.0"} · {draft.updateRepo}
+                Installed: v{updateInfo?.currentVersion || "0.5.0"} · {draft.updateRepo}
               </div>
             </div>
 
@@ -630,6 +633,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }}
             />
           </div>
+
+          {onOpenSlashCommands && (
+            <div
+              className="flex items-center justify-between rounded-xl border p-3"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex items-center gap-2.5">
+                <Slash className="h-4 w-4" style={{ color: "var(--text-secondary)" }} />
+                <div>
+                  <div className="font-medium" style={{ color: "var(--text-primary)" }}>
+                    Custom &quot;/&quot; Slash Commands
+                  </div>
+                  <div style={{ color: "var(--text-muted)" }}>
+                    Create reusable prompt shortcuts triggered by typing / in chat.
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={onOpenSlashCommands}
+                className="btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium"
+              >
+                Manage Commands
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Storage & About */}
@@ -655,7 +683,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {draft.workspacesRoot}
           </div>
           <p className="pt-1" style={{ color: "var(--text-muted)" }}>
-            Michi Bot v{updateInfo?.currentVersion || "0.4.0"} · Native Rust + WebView2 · MIT License
+            Michi Bot v{updateInfo?.currentVersion || "0.5.0"} · Native Rust + WebView2 · MIT License
           </p>
         </div>
       </div>

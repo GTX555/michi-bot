@@ -59,6 +59,7 @@ export interface Bot {
   enabledTools: string[];
   status: BotStatus | string;
   agyConversationId?: string | null;
+  reasoningEffort?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -110,7 +111,58 @@ export interface ChatMessage {
   outputTokens?: number | null;
   tokensPerSec?: number | null;
   costUsd?: number | null;
+  producedFilesJson?: string | null;
 }
+
+export interface ProducedFile {
+  relativePath: string;
+  name: string;
+  sizeBytes: number;
+  kind: "html" | "image" | "markdown" | "code" | "pdf" | "file" | string;
+}
+
+export interface WorkspaceFilePreview {
+  relativePath: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  isBinary: boolean;
+  textContent?: string | null;
+  dataUrl?: string | null;
+}
+
+export interface CustomCommand {
+  id: string;
+  name: string;
+  description: string;
+  promptTemplate: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PluginConfig {
+  id: string;
+  name: string;
+  kind: string;
+  category: string;
+  description: string;
+  enabled: boolean;
+  configJson: string;
+  status: "connected" | "disconnected" | "error" | string;
+  lastError?: string | null;
+  tools: string[];
+  updatedAt: string;
+}
+
+export interface PluginTestResult {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+}
+
+export type PreviewTarget =
+  | { mode: "url"; url: string }
+  | { mode: "file"; relativePath: string };
 
 export interface BotTodo {
   id: string;
@@ -306,6 +358,8 @@ export interface BootstrapState {
   bots: Bot[];
   pendingApprovals: PendingApproval[];
   sessionMetrics: SessionMetrics;
+  customCommands: CustomCommand[];
+  plugins: PluginConfig[];
 }
 
 export interface ConnectionTestResult {
@@ -315,8 +369,8 @@ export interface ConnectionTestResult {
   modelCount: number;
 }
 
-export type MainView = "chat" | "overview" | "routines" | "providers" | "settings";
-export type RightPanelMode = "none" | "computer" | "details";
+export type MainView = "chat" | "overview" | "plugins" | "routines" | "providers" | "settings";
+export type RightPanelMode = "none" | "computer" | "preview" | "details";
 
 export const ALL_TOOLS: { id: string; label: string; desc: string; sensitive: boolean }[] = [
   { id: "list_files", label: "List Files", desc: "Browse files inside bot workspace", sensitive: false },

@@ -52,6 +52,8 @@ pub struct Bot {
     pub status: String,
     #[serde(default)]
     pub agy_conversation_id: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -112,6 +114,86 @@ pub struct ChatMessage {
     pub tokens_per_sec: Option<f64>,
     #[serde(default)]
     pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub produced_files_json: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProducedFile {
+    pub relative_path: String,
+    pub name: String,
+    pub size_bytes: u64,
+    /// html | image | markdown | code | pdf | file
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFilePreview {
+    pub relative_path: String,
+    pub name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub is_binary: bool,
+    pub text_content: Option<String>,
+    pub data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomCommand {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub prompt_template: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCustomCommandInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub description: String,
+    pub prompt_template: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginConfig {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub category: String,
+    pub description: String,
+    pub enabled: bool,
+    pub config_json: String,
+    pub status: String,
+    pub last_error: Option<String>,
+    pub tools: Vec<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavePluginInput {
+    pub id: String,
+    pub name: Option<String>,
+    pub kind: Option<String>,
+    pub category: Option<String>,
+    pub description: Option<String>,
+    pub enabled: bool,
+    pub config_json: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginTestResult {
+    pub ok: bool,
+    pub message: String,
+    pub latency_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -356,6 +438,8 @@ pub struct BootstrapState {
     pub bots: Vec<Bot>,
     pub pending_approvals: Vec<PendingApproval>,
     pub session_metrics: SessionMetrics,
+    pub custom_commands: Vec<CustomCommand>,
+    pub plugins: Vec<PluginConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -382,6 +466,8 @@ pub struct CreateBotInput {
     pub max_steps: Option<u32>,
     pub approval_mode: Option<String>,
     pub enabled_tools: Option<Vec<String>>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -402,6 +488,8 @@ pub struct UpdateBotInput {
     pub workspace_dir: String,
     pub approval_mode: String,
     pub enabled_tools: Vec<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -98,6 +98,7 @@ pub async fn stream_chat(
     messages: &[LlmMessage],
     tools: &[LlmToolSpec],
     temperature: f32,
+    reasoning_effort: Option<&str>,
     tx: mpsc::UnboundedSender<LlmStreamEvent>,
     cancel: watch::Receiver<bool>,
 ) -> Result<(), String> {
@@ -107,9 +108,30 @@ pub async fn stream_chat(
     let mut body = json!({
         "model": model,
         "messages": build_openai_messages(system_prompt, messages),
-        "temperature": temperature,
         "stream": true
     });
+
+    let ml = model.to_lowercase();
+    let is_o_series = ml.starts_with("o1") || ml.starts_with("o3") || ml.starts_with("o4");
+    if !is_o_series {
+        body["temperature"] = json!(temperature);
+    }
+
+    if let Some(eff) = reasoning_effort.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+        let is_reasoning_model = is_o_series
+            || ml.starts_with("gpt-5")
+            || ml.contains("deepseek-r1")
+            || ml.contains("grok-3-mini")
+            || ml.contains("qwq")
+            || ml.contains("thinking");
+        if is_reasoning_model {
+            let mapped = match eff {
+                "xhigh" | "max" => "high",
+                other => other,
+            };
+            body["reasoning_effort"] = json!(mapped);
+        }
+    }
 
     if matches!(provider.kind.as_str(), "openai" | "xai" | "openrouter") {
         body["stream_options"] = json!({ "include_usage": true });

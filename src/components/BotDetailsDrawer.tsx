@@ -91,6 +91,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
         workspaceDir,
         approvalMode,
         enabledTools,
+        reasoningEffort: bot.reasoningEffort ?? null,
       });
       onUpdated(updated);
       setNotice("Saved changes");

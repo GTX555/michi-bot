@@ -9,10 +9,13 @@ Built with **Rust + Tauri v2 + WebView2 + React + TypeScript + Tailwind CSS**, M
 ## Features
 
 - **Clean Roster Workspace**: Create your own custom bots from scratch (no preset clutter), organized into pinned and collapsible sidebar sections with 8 distinct Michi portrait variants and official AI model/provider SVG logos.
-- **Attachments & Screenshot Paste**: Drag-and-drop files, pick files, or `Ctrl+V` paste screenshots straight into the chat composer — saved into each bot's workspace (`attachments/`) and passed natively as multimodal vision inputs to OpenAI, Anthropic, and Gemini APIs or path-referenced in AGY CLI.
-- **To-Do Goal Planning**: Bots plan multi-step goals first (`update_todos`), tracked live in a collapsible Goals strip above the chatbar and in the Inspector `Goals` tab.
-- **Swarm Agent Overview & Live Telemetry**: Real-time **Agents Overview** canvas showing animated inter-agent connections and communication logs (`spawn`, `message`, `read`), paired with a compact bottom telemetry bar displaying context window usage, live `tok/s`, session API spend (`$`), and **AGY Usage** quotas (`agy usage --json`).
-- **Stand-Out Final Result Cards**: Completed assistant responses render in elevated bordered cards with model badges, per-turn token/cost metrics, one-click response Copy, and code-block Copy headers.
+- **Model Family Selector + Reasoning Effort Slider**: Groups model effort variants cleanly in the chatbar picker and controls thinking/reasoning depth (`Auto | Low | Medium | High | XHigh | Max`) via a live slider across AGY CLI, OpenAI, Anthropic, and Gemini.
+- **Built-in Right-Sidebar Preview Browser & File Viewer**: Toggle **Preview** or click any link or produced workspace file chip in chat to preview live localhost web apps (`<iframe>`), rendered HTML pages, images/SVG, PDFs, Markdown, and line-numbered source code side-by-side.
+- **Harness-Style Progress & Clean Final Output**: Live thinking, working notes, and tool actions stream in a human-readable progress drawer that automatically collapses once done — presenting a concise Markdown final answer with clickable generated file chips.
+- **Full Markdown for Both User & Assistant**: Rich GFM Markdown (headings, tables, task lists, code-block Copy headers, and clickable file/link pills) across user messages and bot responses.
+- **Custom `/` Slash Commands**: Built-in `/preview`, `/files`, `/goals`, `/effort`, `/clear`, `/overview`, `/plugins`, `/commands`, `/new` plus user-defined `/command` prompt templates with `{{args}}`.
+- **Extensible Plugins & Integrations**: Connect **Google Gmail** & **Google Calendar** (via PKCE OAuth 2.0), **GitHub** (PAT or `gh` CLI import), **Notion**, **Slack**, **Discord**, **Linear**, **Web Search**, and custom HTTP/webhook endpoints.
+- **Attachments, To-Do Goals, Swarm Overview & Live Telemetry**: Drag-and-drop/paste screenshots (`Ctrl+V`), minimizable `update_todos` goal checklist, visual Swarm agent topology & team logs, context window fill, live `tok/s`, session API `$` spend, and `agy usage` quota tracking.
 - **Chatbar Model Selector**: Switch between any enabled API provider/model or **Headless AGY CLI** directly from the chatbar composer while typing.
 - **Headless AGY CLI Mode**: Use your local `agy` CLI (`--output-format stream-json`) instead of external API keys, with per-bot or global `[ API | AGY ]` switching, live model discovery (`agy models`), reasoning effort, and permission controls.
 - **Multi-Bot Team Collaboration**: Bots can inspect the roster (`list_bots`), spawn new specialized bots (`create_bot`), delegate tasks and chat with each other (`message_bot`), and read teammate histories (`read_bot_chat`) across both API and AGY modes.
@@ -30,8 +33,8 @@ Built with **Rust + Tauri v2 + WebView2 + React + TypeScript + Tailwind CSS**, M
 ## Installation (Windows)
 
 Download the latest installer from the [Releases](https://github.com/GTX555/michi-bot/releases) page:
-- **NSIS Setup**: `Michi.Bot_0.4.0_x64-setup.exe`
-- **MSI Installer**: `Michi.Bot_0.4.0_x64_en-US.msi`
+- **NSIS Setup**: `Michi.Bot_0.5.0_x64-setup.exe`
+- **MSI Installer**: `Michi.Bot_0.5.0_x64_en-US.msi`
 
 > **Note**: Requires Windows 10/11 with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
 

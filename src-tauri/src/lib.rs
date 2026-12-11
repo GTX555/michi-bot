@@ -4,6 +4,7 @@ mod commands;
 mod db;
 mod llm;
 mod models;
+mod plugins;
 mod pricing;
 mod scheduler;
 mod state;
@@ -190,6 +191,17 @@ pub fn run() {
             commands::get_team_events,
             commands::get_session_metrics,
             commands::get_agy_usage,
+            commands::read_workspace_file_preview,
+            commands::open_external_url,
+            commands::get_custom_commands,
+            commands::save_custom_command,
+            commands::delete_custom_command,
+            commands::get_plugins,
+            commands::save_plugin,
+            commands::delete_plugin,
+            commands::test_plugin,
+            commands::start_google_oauth,
+            commands::import_gh_cli_token,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Michi Bot");
