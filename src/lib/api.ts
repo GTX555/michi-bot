@@ -13,6 +13,7 @@ import type {
   RoutineRun,
   SidebarSection,
   ToolExecutionRecord,
+  UpdateInfo,
   WorkspaceFileEntry,
 } from "../types";
 
@@ -116,4 +117,11 @@ export const api = {
 
   saveSettings: (settings: AppSettings) =>
     invoke<AppSettings>("save_settings", { settings }),
+
+  checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
+  installUpdate: (params: {
+    downloadUrl: string;
+    assetName: string;
+    expectedDigest: string | null;
+  }) => invoke<void>("install_update", params),
 };

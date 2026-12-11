@@ -25,6 +25,7 @@ pub fn init_db(app_data_dir: &Path) -> Result<Connection, String> {
 
     init_schema(&conn)?;
     seed_if_empty(&conn, &workspaces_root)?;
+    migrate_v2_remove_presets(&conn)?;
 
     Ok(conn)
 }
@@ -150,14 +151,35 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
 }
 
 pub fn seed_if_empty(conn: &Connection, workspaces_root: &Path) -> Result<(), String> {
-    let bot_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM bots", [], |row| row.get(0))
+    // Ensure transient statuses reset to idle on startup
+    conn.execute("UPDATE bots SET status = 'idle' WHERE status != 'idle'", [])
         .map_err(|e| e.to_string())?;
 
-    if bot_count > 0 {
-        // Ensure transient statuses reset to idle on startup
-        conn.execute("UPDATE bots SET status = 'idle' WHERE status != 'idle'", [])
-            .map_err(|e| e.to_string())?;
+    let initialized: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'db_initialized'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+
+    if initialized.is_some() {
+        return Ok(());
+    }
+
+    let provider_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM providers", [], |row| row.get(0))
+        .unwrap_or(0);
+
+    if provider_count > 0 {
+        // Legacy v0.1.0 DB already seeded
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('db_initialized', '1')
+             ON CONFLICT(key) DO UPDATE SET value = '1'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
         return Ok(());
     }
 
@@ -269,169 +291,12 @@ pub fn seed_if_empty(conn: &Connection, workspaces_root: &Path) -> Result<(), St
         save_provider(conn, prov)?;
     }
 
-    // Default sections
-    let sections = vec![
-        SidebarSection {
-            id: "sec-workspace".into(),
-            name: "Workspace".into(),
-            sort_order: 0,
-            collapsed: false,
-        },
-        SidebarSection {
-            id: "sec-personal".into(),
-            name: "Personal".into(),
-            sort_order: 1,
-            collapsed: false,
-        },
-    ];
-    for sec in &sections {
-        conn.execute(
-            "INSERT INTO sections (id, name, sort_order, collapsed) VALUES (?1, ?2, ?3, ?4)",
-            params![sec.id, sec.name, sec.sort_order, sec.collapsed as i32],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-
-    let all_tools = vec![
-        "list_files".to_string(),
-        "read_file".to_string(),
-        "write_file".to_string(),
-        "delete_file".to_string(),
-        "run_command".to_string(),
-        "web_fetch".to_string(),
-        "save_memory".to_string(),
-        "delete_memory".to_string(),
-    ];
-
-    let research_tools = vec![
-        "list_files".to_string(),
-        "read_file".to_string(),
-        "write_file".to_string(),
-        "web_fetch".to_string(),
-        "save_memory".to_string(),
-        "delete_memory".to_string(),
-    ];
-
-    let starter_bots = vec![
-        (
-            "bot-michi",
-            "Michi",
-            "Primary Coordinator",
-            "michi",
-            "#22D3EE",
-            "sec-workspace",
-            true,
-            true,
-            0,
-            "You are Michi, the user's primary AI chief-of-staff inside Michi Bot.\n\
-            Be concise, decisive, and proactive. You have access to your own local workspace, file tools, PowerShell command execution (with user approval for sensitive actions), web fetching, and persistent memory.\n\
-            When the user asks you to remember preferences or project facts across sessions, use `save_memory`. Always summarize completed actions clearly.",
-            all_tools.clone(),
-        ),
-        (
-            "bot-forge",
-            "Forge",
-            "Code & Build Engineer",
-            "hex",
-            "#A78BFA",
-            "sec-workspace",
-            false,
-            false,
-            1,
-            "You are Forge, a pragmatic software engineering teammate.\n\
-            Write clean, modular code inside your workspace, run tests or build scripts via PowerShell when helpful, inspect files carefully before editing, and report exact outcomes.",
-            all_tools.clone(),
-        ),
-        (
-            "bot-scout",
-            "Scout",
-            "Research & Web Analyst",
-            "spark",
-            "#34D399",
-            "sec-workspace",
-            false,
-            false,
-            2,
-            "You are Scout, a meticulous research and synthesis teammate.\n\
-            Use `web_fetch` to read documentation and web pages, save structured briefs as Markdown files in your workspace, and maintain key findings in persistent memory.",
-            research_tools,
-        ),
-        (
-            "bot-pulse",
-            "Pulse",
-            "Daily Ops & Routines",
-            "clover",
-            "#FB923C",
-            "sec-personal",
-            false,
-            false,
-            3,
-            "You are Pulse, an operations and routine automation assistant.\n\
-            Help the user track recurring checklists, daily digests, workspace summaries, and personal reminders. Store persistent context with `save_memory`.",
-            all_tools,
-        ),
-    ];
-
-    for (
-        id,
-        name,
-        role,
-        shape,
-        color,
-        sec_id,
-        is_primary,
-        is_pinned,
-        sort_order,
-        prompt,
-        tools,
-    ) in starter_bots
-    {
-        let ws = workspaces_root.join(id);
-        let _ = fs::create_dir_all(&ws);
-        let tools_json = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".into());
-        conn.execute(
-            "INSERT INTO bots (
-                id, name, role, avatar_shape, accent_color, section_id,
-                is_primary, is_pinned, sort_order, system_prompt, provider_id, model,
-                temperature, max_steps, workspace_dir, approval_mode, enabled_tools_json,
-                status, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, NULL, 0.7, 12, ?11, 'sensitive', ?12, 'idle', ?13, ?13)",
-            params![
-                id,
-                name,
-                role,
-                shape,
-                color,
-                sec_id,
-                is_primary as i32,
-                is_pinned as i32,
-                sort_order,
-                prompt,
-                ws.to_string_lossy().to_string(),
-                tools_json,
-                now
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-
-    // Seed welcome message in Michi's chat
-    let welcome = ChatMessage {
-        id: Uuid::new_v4().to_string(),
-        bot_id: "bot-michi".into(),
-        role: "assistant".into(),
-        content: "Welcome to **Michi Bot** — your lightweight, local-first AI teammate workspace.\n\n\
-        ### Quick Start\n\
-        1. Open **API Providers** in the bottom-left sidebar and paste an API key for **OpenAI, Anthropic, Google Gemini, xAI, OpenRouter**, or use **Ollama / LM Studio** locally with no key.\n\
-        2. Switch between specialized teammates in the roster (**Michi**, **Forge**, **Scout**, **Pulse**) or click **`+ New Bot`** to create your own.\n\
-        3. Every bot has its own **Computer** panel on the right (**Files**, **Activity**, **Memory**) and asks for your **Approval** before running PowerShell commands or modifying files.\n\n\
-        Press **`Ctrl+K`** (or **`Alt+Space`** anywhere in Windows) to jump to any bot or command instantly.".into(),
-        reasoning: None,
-        tool_calls_json: None,
-        created_at: now,
-        routine_id: None,
-    };
-    insert_message(conn, &welcome)?;
+    // Single clean default section; no preset bots
+    conn.execute(
+        "INSERT OR IGNORE INTO sections (id, name, sort_order, collapsed) VALUES ('sec-bots', 'Bots', 0, 0)",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
 
     // Seed default settings
     let default_settings = AppSettings {
@@ -442,8 +307,61 @@ pub fn seed_if_empty(conn: &Connection, workspaces_root: &Path) -> Result<(), St
         minimize_to_tray: true,
         notifications_enabled: true,
         workspaces_root: workspaces_root.to_string_lossy().to_string(),
+        update_repo: "GTX555/michi-bot".into(),
     };
     save_settings(conn, &default_settings)?;
+
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('db_initialized', '1')
+         ON CONFLICT(key) DO UPDATE SET value = '1'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+pub fn migrate_v2_remove_presets(conn: &Connection) -> Result<(), String> {
+    let done: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'migrated_v2_no_presets'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+
+    if done.is_some() {
+        return Ok(());
+    }
+
+    for preset_id in ["bot-michi", "bot-forge", "bot-scout", "bot-pulse"] {
+        let user_msgs: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE bot_id = ?1 AND role = 'user'",
+                params![preset_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if user_msgs == 0 {
+            let _ = conn.execute("DELETE FROM bots WHERE id = ?1", params![preset_id]);
+        }
+    }
+
+    // Unlock primary lock & normalize legacy geometric avatar shapes to 'classic'
+    let _ = conn.execute("UPDATE bots SET is_primary = 0 WHERE is_primary != 0", []);
+    let _ = conn.execute(
+        "UPDATE bots SET avatar_shape = 'classic'
+         WHERE avatar_shape NOT IN ('classic','noir','shades','pixel','coder','boss','sketch','film')",
+        [],
+    );
+
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('migrated_v2_no_presets', '1')
+         ON CONFLICT(key) DO UPDATE SET value = '1'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -475,6 +393,7 @@ pub fn get_settings(conn: &Connection, app_data_dir: &Path) -> Result<AppSetting
             .join("workspaces")
             .to_string_lossy()
             .to_string(),
+        update_repo: "GTX555/michi-bot".into(),
     })
 }
 
@@ -827,11 +746,7 @@ pub fn update_bot(conn: &Connection, input: UpdateBotInput) -> Result<Bot, Strin
             input.avatar_shape,
             input.accent_color,
             input.section_id,
-            if existing.is_primary {
-                1
-            } else {
-                input.is_pinned as i32
-            },
+            input.is_pinned as i32,
             input.system_prompt,
             input.provider_id.filter(|s| !s.trim().is_empty()),
             input.model.filter(|s| !s.trim().is_empty()),
@@ -863,10 +778,7 @@ pub fn set_bot_status(conn: &Connection, bot_id: &str, status: &str) -> Result<(
 }
 
 pub fn delete_bot(conn: &Connection, bot_id: &str) -> Result<(), String> {
-    let bot = get_bot(conn, bot_id)?.ok_or_else(|| "Bot not found".to_string())?;
-    if bot.is_primary {
-        return Err("Cannot delete the primary coordinator bot".into());
-    }
+    let _ = get_bot(conn, bot_id)?.ok_or_else(|| "Bot not found".to_string())?;
     conn.execute("DELETE FROM bots WHERE id = ?1", params![bot_id])
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1357,20 +1269,46 @@ mod tests {
         init_schema(&conn).unwrap();
         let tmp = std::env::temp_dir().join(format!("michi_test_{}", Uuid::new_v4()));
         seed_if_empty(&conn, &tmp).unwrap();
+        migrate_v2_remove_presets(&conn).unwrap();
 
         let bots = list_bots(&conn).unwrap();
-        assert_eq!(bots.len(), 4);
-        assert!(bots.iter().any(|b| b.is_primary && b.name == "Michi"));
+        assert!(bots.is_empty());
 
         let providers = list_providers(&conn).unwrap();
         assert!(providers.len() >= 7);
 
-        let mem = upsert_memory(&conn, "bot-michi", "user_name", "Luis").unwrap();
+        let sections = list_sections(&conn).unwrap();
+        assert_eq!(sections.len(), 1);
+
+        let created = create_bot(
+            &conn,
+            &tmp,
+            CreateBotInput {
+                name: "Test Michi".into(),
+                role: "Helper".into(),
+                avatar_shape: "classic".into(),
+                accent_color: "#F5F5F7".into(),
+                section_id: sections[0].id.clone(),
+                system_prompt: "Hi".into(),
+                provider_id: None,
+                model: None,
+                temperature: None,
+                max_steps: None,
+                approval_mode: None,
+                enabled_tools: None,
+            },
+        )
+        .unwrap();
+
+        let mem = upsert_memory(&conn, &created.id, "user_name", "Luis").unwrap();
         assert_eq!(mem.content, "Luis");
-        let mems = list_memories(&conn, "bot-michi").unwrap();
+        let mems = list_memories(&conn, &created.id).unwrap();
         assert_eq!(mems.len(), 1);
-        assert!(delete_memory_by_key(&conn, "bot-michi", "user_name").unwrap());
-        assert!(list_memories(&conn, "bot-michi").unwrap().is_empty());
+        assert!(delete_memory_by_key(&conn, &created.id, "user_name").unwrap());
+        assert!(list_memories(&conn, &created.id).unwrap().is_empty());
+
+        delete_bot(&conn, &created.id).unwrap();
+        assert!(list_bots(&conn).unwrap().is_empty());
 
         let _ = fs::remove_dir_all(&tmp);
     }

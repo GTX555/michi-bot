@@ -1,21 +1,63 @@
-import React, { useState } from "react";
-import { Monitor, Moon, Sun, Check, Folder, Bell, Keyboard } from "lucide-react";
-import type { AppSettings, ProviderConfig } from "../types";
+import React, { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import {
+  Monitor,
+  Moon,
+  Sun,
+  Check,
+  Folder,
+  Bell,
+  Keyboard,
+  RefreshCw,
+  Download,
+  ExternalLink,
+} from "lucide-react";
+import type {
+  AppSettings,
+  ProviderConfig,
+  UpdateInfo,
+  UpdateProgress,
+} from "../types";
 import { api } from "../lib/api";
 
 interface SettingsViewProps {
   settings: AppSettings;
   providers: ProviderConfig[];
+  updateInfo: UpdateInfo | null;
+  onUpdateInfoChanged: (info: UpdateInfo) => void;
   onSettingsChanged: (settings: AppSettings) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   providers,
+  updateInfo,
+  onUpdateInfoChanged,
   onSettingsChanged,
 }) => {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [checkedOnce, setCheckedOnce] = useState(false);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    listen<UpdateProgress>("update:progress", (e) => {
+      setUpdateProgress(e.payload);
+    }).then((u) => {
+      unsub = u;
+    });
+    return () => {
+      if (unsub) unsub();
+    };
+  }, []);
 
   const handleSave = async (next: AppSettings) => {
     setDraft(next);
@@ -25,8 +67,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTimeout(() => setSavedNotice(false), 1800);
   };
 
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const info = await api.checkForUpdates();
+      onUpdateInfoChanged(info);
+      setCheckedOnce(true);
+    } catch (err) {
+      setUpdateError(String(err));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo?.downloadUrl || !updateInfo.assetName) return;
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    try {
+      await api.installUpdate({
+        downloadUrl: updateInfo.downloadUrl,
+        assetName: updateInfo.assetName,
+        expectedDigest: updateInfo.assetDigest,
+      });
+    } catch (err) {
+      setUpdateError(String(err));
+      setInstallingUpdate(false);
+    }
+  };
+
   return (
-    <div className="flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
+    <div className="animate-fade-in flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
       <div className="mx-auto max-w-2xl space-y-6 text-xs">
         <div className="flex items-center justify-between">
           <div>
@@ -34,14 +106,165 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Settings
             </h1>
             <p className="mt-1" style={{ color: "var(--text-secondary)" }}>
-              Customize appearance, Windows tray behavior, and global model defaults.
+              Manage GitHub updates, appearance, Windows tray behavior, and model defaults.
             </p>
           </div>
           {savedNotice && (
-            <span className="flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-emerald-400">
+            <span
+              className="animate-pop-in flex items-center gap-1 rounded-full border px-3 py-1"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                color: "var(--text-primary)",
+              }}
+            >
               <Check className="h-3.5 w-3.5" />
               <span>Saved</span>
             </span>
+          )}
+        </div>
+
+        {/* App Updates (GitHub) */}
+        <div
+          className="space-y-3 rounded-2xl border p-4"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: updateInfo?.updateAvailable
+              ? "var(--border-strong)"
+              : "var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                App Updates
+              </div>
+              <div className="mt-0.5 font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
+                Installed: v{updateInfo?.currentVersion || "0.2.0"} · {draft.updateRepo}
+              </div>
+            </div>
+
+            <button
+              onClick={handleCheckUpdates}
+              disabled={checkingUpdate || installingUpdate}
+              className="btn-secondary flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-medium"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+              <span>{checkingUpdate ? "Checking..." : "Check for Updates"}</span>
+            </button>
+          </div>
+
+          {updateError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-300">
+              {updateError}
+            </div>
+          )}
+
+          {updateInfo?.updateAvailable ? (
+            <div
+              className="animate-pop-in space-y-3 rounded-xl border p-3.5"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                borderColor: "var(--border-strong)",
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                    {updateInfo.releaseName || `Michi Bot v${updateInfo.latestVersion}`} is available
+                  </div>
+                  {updateInfo.assetName && (
+                    <div className="mt-0.5 font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      {updateInfo.assetName} · {(updateInfo.assetSize / (1024 * 1024)).toFixed(2)} MB
+                    </div>
+                  )}
+                </div>
+                <a
+                  href={updateInfo.releaseUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-ghost flex items-center gap-1 rounded-lg px-2 py-1 text-[11px]"
+                >
+                  <span>GitHub</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+
+              {updateInfo.releaseNotes && (
+                <p className="max-h-24 overflow-y-auto whitespace-pre-wrap text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
+                  {updateInfo.releaseNotes}
+                </p>
+              )}
+
+              {installingUpdate && updateProgress && (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between font-mono text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                    <span>
+                      {updateProgress.stage === "launching"
+                        ? "Launching installer..."
+                        : "Downloading installer..."}
+                    </span>
+                    <span>{Math.round(updateProgress.percent)}%</span>
+                  </div>
+                  <div
+                    className="h-1.5 w-full overflow-hidden rounded-full"
+                    style={{ backgroundColor: "var(--bg-elevated)" }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-150"
+                      style={{
+                        width: `${updateProgress.percent}%`,
+                        backgroundColor: "var(--accent)",
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                {updateInfo.downloadUrl && updateInfo.assetName ? (
+                  <button
+                    onClick={handleInstallUpdate}
+                    disabled={installingUpdate}
+                    className="btn-primary flex items-center gap-1.5 rounded-xl px-4 py-2 font-semibold"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>
+                      {installingUpdate
+                        ? "Updating..."
+                        : `Download & Install v${updateInfo.latestVersion}`}
+                    </span>
+                  </button>
+                ) : (
+                  <a
+                    href={updateInfo.releaseUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 font-semibold"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>Open Release on GitHub</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          ) : (
+            (checkedOnce || updateInfo) &&
+            !updateError && (
+              <div
+                className="flex items-center gap-2 rounded-xl border px-3 py-2"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>
+                  You are up to date (v{updateInfo?.currentVersion || "0.2.0"}).
+                </span>
+              </div>
+            )
           )}
         </div>
 
@@ -58,19 +281,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div className="grid grid-cols-3 gap-2">
             {[
-              { id: "dark", label: "MichiNight (Dark)", icon: Moon },
-              { id: "light", label: "MichiDay (Light)", icon: Sun },
-              { id: "system", label: "System Auto", icon: Monitor },
+              { id: "dark", label: "Dark", icon: Moon },
+              { id: "light", label: "Light", icon: Sun },
+              { id: "system", label: "System", icon: Monitor },
             ].map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 onClick={() => handleSave({ ...draft, theme: id })}
-                className="flex items-center justify-center gap-2 rounded-xl border py-2.5 font-medium transition-colors"
+                className="btn-secondary flex items-center justify-center gap-2 rounded-xl py-2.5 font-medium"
                 style={{
                   backgroundColor:
                     draft.theme === id ? "var(--bg-elevated)" : "var(--bg-app)",
                   borderColor:
-                    draft.theme === id ? "#22D3EE" : "var(--border-subtle)",
+                    draft.theme === id
+                      ? "var(--text-primary)"
+                      : "var(--border-subtle)",
                   color:
                     draft.theme === id
                       ? "var(--text-primary)"
@@ -161,7 +386,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Windows Integration
           </div>
 
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border p-3"
+          <label
+            className="card-interactive flex cursor-pointer items-center justify-between rounded-xl border p-3"
             style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-subtle)" }}
           >
             <div>
@@ -181,11 +407,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </label>
 
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border p-3"
+          <label
+            className="card-interactive flex cursor-pointer items-center justify-between rounded-xl border p-3"
             style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-subtle)" }}
           >
             <div className="flex items-center gap-2.5">
-              <Bell className="h-4 w-4 text-cyan-400" />
+              <Bell className="h-4 w-4" style={{ color: "var(--text-secondary)" }} />
               <div>
                 <div className="font-medium" style={{ color: "var(--text-primary)" }}>
                   Windows Notifications
@@ -209,7 +436,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-subtle)" }}
           >
             <div className="flex items-center gap-2.5">
-              <Keyboard className="h-4 w-4 text-violet-400" />
+              <Keyboard className="h-4 w-4" style={{ color: "var(--text-secondary)" }} />
               <div>
                 <div className="font-medium" style={{ color: "var(--text-primary)" }}>
                   Global Quick-Invoke Shortcut
@@ -243,7 +470,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           }}
         >
           <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-            <Folder className="h-4 w-4 text-amber-400" />
+            <Folder className="h-4 w-4" style={{ color: "var(--text-secondary)" }} />
             <span>Local Data & Workspaces</span>
           </div>
           <div
@@ -257,7 +484,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {draft.workspacesRoot}
           </div>
           <p className="pt-1" style={{ color: "var(--text-muted)" }}>
-            Michi Bot v0.1.0 · Native Rust + WebView2 · MIT License
+            Michi Bot v{updateInfo?.currentVersion || "0.2.0"} · Native Rust + WebView2 · MIT License
           </p>
         </div>
       </div>

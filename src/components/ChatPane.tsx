@@ -7,16 +7,17 @@ import {
   SlidersHorizontal,
   Trash2,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   ShieldAlert,
   Check,
   X,
-  Sparkles,
   Brain,
   Wrench,
   Clock,
   Cpu,
   Paperclip,
+  Search,
 } from "lucide-react";
 import type {
   Bot,
@@ -59,27 +60,6 @@ interface ChatPaneProps {
   onOpenProviders: () => void;
 }
 
-const STARTER_PROMPTS: Record<string, string[]> = {
-  "bot-michi": [
-    "Summarize what tools you have and inspect your workspace.",
-    "Create a daily task checklist in workspace/todo.md.",
-    "Remember that I prefer concise bullet-point answers.",
-  ],
-  "bot-forge": [
-    "Check my installed Node, Python, and Rust versions via PowerShell.",
-    "Scaffold a clean Python utility script in workspace/hello.py and run it.",
-    "List files in your workspace and summarize the setup.",
-  ],
-  "bot-scout": [
-    "Fetch https://news.ycombinator.com and summarize the top stories.",
-    "Research best practices for local LLM prompting and save a brief.md.",
-  ],
-  "bot-pulse": [
-    "Create a structured morning briefing template in workspace/briefing.md.",
-    "Remember my morning routine check-in is at 09:00.",
-  ],
-};
-
 function parseTraces(raw?: string | null): InlineToolTrace[] {
   if (!raw) return [];
   try {
@@ -107,12 +87,12 @@ const ToolTracesAccordion: React.FC<{ traces: InlineToolTrace[] }> = ({ traces }
     >
       <button
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+        className="btn-ghost flex w-full items-center justify-between px-3 py-2 text-left text-xs"
       >
-        <span className="flex items-center gap-2 min-w-0">
+        <span className="flex min-w-0 items-center gap-2">
           <Wrench
             className={`h-3.5 w-3.5 shrink-0 ${
-              hasErr ? "text-amber-400" : "text-emerald-400"
+              hasErr ? "text-amber-400" : "text-[var(--text-secondary)]"
             }`}
           />
           <span className="font-medium" style={{ color: "var(--text-primary)" }}>
@@ -131,7 +111,7 @@ const ToolTracesAccordion: React.FC<{ traces: InlineToolTrace[] }> = ({ traces }
 
       {expanded && (
         <div
-          className="space-y-2 border-t p-2.5"
+          className="animate-fade-in space-y-2 border-t p-2.5"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           {traces.map((t) => (
@@ -157,7 +137,7 @@ const ToolTracesAccordion: React.FC<{ traces: InlineToolTrace[] }> = ({ traces }
                         ? "bg-amber-500/15 text-amber-400"
                         : t.status === "error"
                         ? "bg-rose-500/15 text-rose-400"
-                        : "bg-cyan-500/15 text-cyan-400"
+                        : "bg-white/10 text-[var(--text-secondary)]"
                     }`}
                   >
                     {t.status}
@@ -205,18 +185,17 @@ const ReasoningAccordion: React.FC<{ reasoning: string }> = ({ reasoning }) => {
     >
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-3 py-1.5 text-xs hover:bg-[var(--bg-hover)]"
-        style={{ color: "var(--text-secondary)" }}
+        className="btn-ghost flex w-full items-center justify-between px-3 py-1.5 text-xs"
       >
         <span className="flex items-center gap-1.5">
-          <Brain className="h-3.5 w-3.5 text-violet-400" />
+          <Brain className="h-3.5 w-3.5" />
           <span>Reasoning</span>
         </span>
         {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
       </button>
       {open && (
         <div
-          className="max-h-48 overflow-auto border-t px-3 py-2 text-xs whitespace-pre-wrap"
+          className="animate-fade-in max-h-48 overflow-auto border-t px-3 py-2 text-xs whitespace-pre-wrap"
           style={{
             borderColor: "var(--border-subtle)",
             color: "var(--text-secondary)",
@@ -251,10 +230,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 }) => {
   const [draft, setDraft] = useState("");
   const [showModelMenu, setShowModelMenu] = useState(false);
+  const [modelSearch, setModelSearch] = useState("");
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
 
   const isStreaming = bot.status !== "idle" || (liveStream && liveStream.botId === bot.id);
 
@@ -262,21 +243,32 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, liveStream?.content, liveStream?.traces.length, pendingApprovals.length]);
 
-  const resolvedModelLabel = useMemo(() => {
+  useEffect(() => {
+    if (!showModelMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setShowModelMenu(false);
+      }
+    };
+    window.addEventListener("mousedown", handleClickOutside);
+    return () => window.removeEventListener("mousedown", handleClickOutside);
+  }, [showModelMenu]);
+
+  const resolvedModelInfo = useMemo(() => {
     const prov =
       providers.find((p) => p.id === bot.providerId) ||
       providers.find((p) => p.id === defaultProviderId) ||
       providers.find((p) => p.enabled && p.apiKey.trim()) ||
       providers.find((p) => p.enabled && (p.kind === "ollama" || p.kind === "lmstudio"));
 
-    if (!prov) return "No provider";
+    if (!prov) return { providerName: "No Provider", modelName: "Configure API" };
     const mdl =
       bot.model ||
       (!bot.providerId ? defaultModel : null) ||
       prov.defaultModel ||
       prov.models[0] ||
       "model";
-    return `${prov.name} · ${mdl}`;
+    return { providerName: prov.name, modelName: mdl };
   }, [bot, providers, defaultProviderId, defaultModel]);
 
   const botApprovals = useMemo(
@@ -302,6 +294,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   };
 
   const openAttachMenu = async () => {
+    setShowModelMenu(false);
     if (showAttachMenu) {
       setShowAttachMenu(false);
       return;
@@ -325,119 +318,36 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     textareaRef.current?.focus();
   };
 
-  const starters = STARTER_PROMPTS[bot.id] || [
-    `What can you help me with as ${bot.role}?`,
-    "Inspect your workspace and list any existing files.",
-    "Save a note in memory about my current priorities.",
-  ];
-
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col" style={{ backgroundColor: "var(--bg-app)" }}>
-      {/* Top Bot Header */}
+      {/* Clean Top Bot Header */}
       <div
         className="flex h-[54px] shrink-0 items-center justify-between border-b px-4"
         style={{ borderColor: "var(--border-subtle)" }}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            onClick={() =>
-              onToggleRightPanel(rightPanel === "details" ? "none" : "details")
-            }
-            className="flex items-center gap-2.5 rounded-xl px-2 py-1 text-left transition-colors hover:bg-[var(--bg-hover)] min-w-0"
-          >
-            <BotAvatar
-              shape={bot.avatarShape}
-              color={bot.accentColor}
-              size="sm"
-              status={bot.status}
-            />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-                  {bot.name}
-                </span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
-              </div>
-              <div className="truncate text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {bot.role}
-              </div>
+        <button
+          onClick={() =>
+            onToggleRightPanel(rightPanel === "details" ? "none" : "details")
+          }
+          className="btn-ghost flex min-w-0 items-center gap-2.5 rounded-xl px-2 py-1 text-left"
+        >
+          <BotAvatar
+            shape={bot.avatarShape}
+            size="sm"
+            status={bot.status}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                {bot.name}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
             </div>
-          </button>
-
-          {/* Quick Model Switcher */}
-          <div className="relative">
-            <button
-              onClick={() => setShowModelMenu((v) => !v)}
-              className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] transition-colors hover:border-[var(--border-strong)]"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <Cpu className="h-3 w-3" style={{ color: bot.accentColor }} />
-              <span className="max-w-[200px] truncate">{resolvedModelLabel}</span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </button>
-
-            {showModelMenu && (
-              <div
-                className="absolute left-0 top-9 z-40 w-72 overflow-hidden rounded-xl border p-1.5"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-strong)",
-                  boxShadow: "var(--shadow-popover)",
-                }}
-              >
-                <button
-                  onClick={() => {
-                    onQuickSwitchModel(null, null);
-                    setShowModelMenu(false);
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--bg-hover)]"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <span>Inherit Global Default</span>
-                  {!bot.providerId && <Check className="h-3.5 w-3.5 text-cyan-400" />}
-                </button>
-                <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
-                <div className="max-h-64 overflow-y-auto space-y-1">
-                  {providers
-                    .filter((p) => p.enabled)
-                    .map((p) => (
-                      <div key={p.id} className="px-1">
-                        <div
-                          className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {p.name}
-                        </div>
-                        {(p.models.length > 0 ? p.models.slice(0, 6) : [p.defaultModel])
-                          .filter(Boolean)
-                          .map((m) => {
-                            const active = bot.providerId === p.id && bot.model === m;
-                            return (
-                              <button
-                                key={`${p.id}-${m}`}
-                                onClick={() => {
-                                  onQuickSwitchModel(p.id, m);
-                                  setShowModelMenu(false);
-                                }}
-                                className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                <span className="truncate font-mono text-[11px]">{m}</span>
-                                {active && <Check className="h-3.5 w-3.5 text-cyan-400" />}
-                              </button>
-                            );
-                          })}
-                      </div>
-                    ))}
-                </div>
-              </div>
-            )}
+            <div className="truncate text-[11px]" style={{ color: "var(--text-muted)" }}>
+              {bot.role}
+            </div>
           </div>
-        </div>
+        </button>
 
         {/* Right Controls: Clear, Computer Panel, Bot Details */}
         <div className="flex items-center gap-1.5">
@@ -445,8 +355,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             <button
               onClick={onClearChat}
               title="Clear conversation"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-transparent transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: "var(--text-muted)" }}
+              className="btn-ghost flex h-8 w-8 items-center justify-center rounded-lg"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -456,19 +365,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             onClick={() =>
               onToggleRightPanel(rightPanel === "computer" ? "none" : "computer")
             }
-            className="flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${
+              rightPanel === "computer" ? "btn-secondary" : "btn-ghost"
+            }`}
             style={{
-              backgroundColor:
-                rightPanel === "computer" ? "var(--bg-elevated)" : "transparent",
               borderColor:
                 rightPanel === "computer" ? "var(--border-strong)" : "var(--border-subtle)",
-              color:
-                rightPanel === "computer"
-                  ? "var(--text-primary)"
-                  : "var(--text-secondary)",
             }}
           >
-            <Terminal className="h-3.5 w-3.5" style={{ color: bot.accentColor }} />
+            <Terminal className="h-3.5 w-3.5" />
             <span>Computer</span>
           </button>
 
@@ -476,16 +381,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             onClick={() =>
               onToggleRightPanel(rightPanel === "details" ? "none" : "details")
             }
-            className="flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${
+              rightPanel === "details" ? "btn-secondary" : "btn-ghost"
+            }`}
             style={{
-              backgroundColor:
-                rightPanel === "details" ? "var(--bg-elevated)" : "transparent",
               borderColor:
                 rightPanel === "details" ? "var(--border-strong)" : "var(--border-subtle)",
-              color:
-                rightPanel === "details"
-                  ? "var(--text-primary)"
-                  : "var(--text-secondary)",
             }}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -494,21 +395,21 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       </div>
 
-      {/* Setup Banner when no provider has a key / local endpoint */}
+      {/* Subtle Setup Banner when no provider has a key / local endpoint */}
       {!hasConfiguredProvider && (
         <div
           className="flex items-center justify-between border-b px-4 py-2 text-xs"
           style={{
-            backgroundColor: "rgba(245, 158, 11, 0.08)",
-            borderColor: "rgba(245, 158, 11, 0.25)",
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
           }}
         >
-          <span className="text-amber-300">
-            Add an LLM API key (OpenAI, Anthropic, Gemini, xAI, OpenRouter) or ensure Ollama is running to chat.
+          <span style={{ color: "var(--text-secondary)" }}>
+            Add an LLM API key or connect local Ollama / LM Studio to start chatting.
           </span>
           <button
             onClick={onOpenProviders}
-            className="rounded-lg bg-amber-500/20 px-2.5 py-1 font-medium text-amber-300 hover:bg-amber-500/30"
+            className="btn-secondary rounded-lg px-2.5 py-1 text-xs font-medium"
           >
             Configure Providers
           </button>
@@ -517,7 +418,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
       {/* Error Banner */}
       {errorBanner && (
-        <div className="flex items-center justify-between border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
+        <div className="animate-fade-in flex items-center justify-between border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
           <span className="truncate pr-4">{errorBanner}</span>
           <button onClick={onDismissError} className="shrink-0 hover:text-white">
             <X className="h-3.5 w-3.5" />
@@ -529,10 +430,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       <div className="flex-1 overflow-y-auto px-4 py-6">
         <div className="mx-auto max-w-3xl space-y-6">
           {messages.length === 0 && !liveStream && (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
+            <div className="animate-pop-in flex flex-col items-center justify-center py-16 text-center">
               <BotAvatar
                 shape={bot.avatarShape}
-                color={bot.accentColor}
                 size="xl"
                 status={bot.status}
               />
@@ -542,37 +442,22 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               >
                 {bot.name}
               </h2>
-              <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+              <p className="mt-1 max-w-sm text-xs" style={{ color: "var(--text-secondary)" }}>
                 {bot.role}
               </p>
-
-              <div className="mt-6 flex flex-wrap justify-center gap-2 max-w-xl">
-                {starters.map((prompt) => (
-                  <button
-                    key={prompt}
-                    onClick={() => onSendMessage(prompt)}
-                    className="flex items-center gap-1.5 rounded-xl border px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <Sparkles className="h-3 w-3 shrink-0" style={{ color: bot.accentColor }} />
-                    <span>{prompt}</span>
-                  </button>
-                ))}
-              </div>
+              <p className="mt-4 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                Pick a model in the chatbar below and send a message to begin.
+              </p>
             </div>
           )}
 
           {messages.map((msg) => {
             if (msg.role === "user") {
               return (
-                <div key={msg.id} className="flex justify-end">
+                <div key={msg.id} className="animate-message flex justify-end">
                   <div className="max-w-[82%]">
                     {msg.routineId && (
-                      <div className="mb-1 flex items-center justify-end gap-1 text-[10.5px] text-amber-400">
+                      <div className="mb-1 flex items-center justify-end gap-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
                         <Clock className="h-3 w-3" />
                         <span>Scheduled Routine</span>
                       </div>
@@ -594,8 +479,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
             const traces = parseTraces(msg.toolCallsJson);
             return (
-              <div key={msg.id} className="flex items-start gap-3">
-                <BotAvatar shape={bot.avatarShape} color={bot.accentColor} size="xs" />
+              <div key={msg.id} className="animate-message flex items-start gap-3">
+                <BotAvatar shape={bot.avatarShape} size="xs" />
                 <div className="min-w-0 flex-1 pt-0.5">
                   {msg.reasoning && <ReasoningAccordion reasoning={msg.reasoning} />}
                   <ToolTracesAccordion traces={traces} />
@@ -607,10 +492,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
           {/* Active Live Streaming Bubble */}
           {liveStream && liveStream.botId === bot.id && (
-            <div className="flex items-start gap-3">
+            <div className="animate-message flex items-start gap-3">
               <BotAvatar
                 shape={bot.avatarShape}
-                color={bot.accentColor}
                 size="xs"
                 status={bot.status}
               />
@@ -622,11 +506,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 {liveStream.content ? (
                   <MarkdownMessage content={liveStream.content} />
                 ) : (
-                  <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-muted)" }}>
-                    <span
-                      className="inline-block h-2 w-2 animate-pulse rounded-full"
-                      style={{ backgroundColor: bot.accentColor }}
-                    />
+                  <div className="flex items-center gap-2.5 py-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "0ms" }} />
+                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "160ms" }} />
+                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" style={{ animationDelay: "320ms" }} />
+                    </span>
                     <span>
                       {bot.status === "awaiting_approval"
                         ? "Waiting for your approval..."
@@ -644,7 +529,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           {botApprovals.map((app) => (
             <div
               key={app.id}
-              className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4"
+              className="animate-pop-in rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
@@ -668,14 +553,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => onResolveApproval(app.id, "approve")}
-                  className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-black transition-opacity hover:opacity-90"
+                  className="btn-primary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
                 >
                   <Check className="h-3.5 w-3.5" />
                   <span>Approve Once</span>
                 </button>
                 <button
                   onClick={() => onResolveApproval(app.id, "approve_session")}
-                  className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
+                  className="btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium"
                 >
                   Approve `{app.toolName}` for Session
                 </button>
@@ -694,7 +579,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       </div>
 
-      {/* Grok-Style Floating Composer */}
+      {/* Chatbar Composer with Integrated Model Selector */}
       <div className="shrink-0 px-4 pb-4 pt-1">
         <div
           className="relative mx-auto max-w-3xl rounded-2xl border p-2 transition-colors focus-within:border-[var(--border-strong)]"
@@ -703,9 +588,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
+          {/* Workspace File Attach Popover */}
           {showAttachMenu && (
             <div
-              className="absolute bottom-full left-0 mb-2 w-72 overflow-hidden rounded-xl border p-1.5"
+              className="animate-slide-up absolute bottom-full left-0 mb-2 w-72 overflow-hidden rounded-xl border p-1.5"
               style={{
                 backgroundColor: "var(--bg-elevated)",
                 borderColor: "var(--border-strong)",
@@ -717,7 +603,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 style={{ color: "var(--text-muted)" }}
               >
                 <span>Reference Workspace File</span>
-                <button onClick={() => setShowAttachMenu(false)}>
+                <button onClick={() => setShowAttachMenu(false)} className="btn-ghost rounded p-0.5">
                   <X className="h-3 w-3" />
                 </button>
               </div>
@@ -731,10 +617,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     <button
                       key={f.relativePath}
                       onClick={() => attachFileReference(f)}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
-                      style={{ color: "var(--text-primary)" }}
+                      className="btn-ghost flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs"
                     >
-                      <Paperclip className="h-3 w-3 shrink-0" style={{ color: bot.accentColor }} />
+                      <Paperclip className="h-3 w-3 shrink-0" />
                       <span className="truncate font-mono text-[11px]">{f.relativePath}</span>
                     </button>
                   ))}
@@ -758,31 +643,152 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             style={{ color: "var(--text-primary)", maxHeight: 160 }}
           />
 
-          <div className="mt-1 flex items-center justify-between px-1">
-            <div className="flex items-center gap-1.5">
+          <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-1.5 min-w-0">
               <button
                 onClick={openAttachMenu}
                 title="Reference workspace file"
-                className="flex h-7 w-7 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-hover)]"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
+                className="btn-secondary flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
-              <span
-                className="rounded-md px-2 py-0.5 text-[11px]"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {bot.enabledTools.length} tools · {bot.approvalMode}
-              </span>
+
+              {/* Model Selector inside Chatbar */}
+              <div ref={modelMenuRef} className="relative min-w-0">
+                <button
+                  onClick={() => {
+                    setShowAttachMenu(false);
+                    setModelSearch("");
+                    setShowModelMenu((v) => !v);
+                  }}
+                  className="btn-secondary flex h-7 max-w-[260px] items-center gap-1.5 rounded-lg px-2.5 text-[11.5px]"
+                  title="Select LLM model for this bot"
+                >
+                  <Cpu className="h-3 w-3 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                  <span className="truncate font-medium" style={{ color: "var(--text-primary)" }}>
+                    {resolvedModelInfo.modelName}
+                  </span>
+                  <span className="hidden truncate text-[10.5px] sm:inline" style={{ color: "var(--text-muted)" }}>
+                    · {resolvedModelInfo.providerName}
+                  </span>
+                  <ChevronUp
+                    className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                      showModelMenu ? "rotate-180" : ""
+                    }`}
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                </button>
+
+                {showModelMenu && (
+                  <div
+                    className="animate-slide-up absolute bottom-full left-0 z-40 mb-2 w-80 overflow-hidden rounded-xl border p-1.5"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-strong)",
+                      boxShadow: "var(--shadow-popover)",
+                    }}
+                  >
+                    <div
+                      className="mb-1 flex items-center gap-2 rounded-lg border px-2 py-1"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <Search className="h-3 w-3 shrink-0" style={{ color: "var(--text-muted)" }} />
+                      <input
+                        autoFocus
+                        type="text"
+                        value={modelSearch}
+                        onChange={(e) => setModelSearch(e.target.value)}
+                        placeholder="Filter models..."
+                        className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+                        style={{ color: "var(--text-primary)" }}
+                      />
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        onQuickSwitchModel(null, null);
+                        setShowModelMenu(false);
+                      }}
+                      className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <span>Global Default</span>
+                      {!bot.providerId && <Check className="h-3.5 w-3.5" />}
+                    </button>
+
+                    <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
+
+                    <div className="max-h-60 overflow-y-auto space-y-1">
+                      {providers
+                        .filter((p) => p.enabled)
+                        .map((p) => {
+                          const q = modelSearch.trim().toLowerCase();
+                          const candidates = (
+                            p.models.length > 0 ? p.models : [p.defaultModel]
+                          )
+                            .filter(Boolean)
+                            .filter(
+                              (m) =>
+                                !q ||
+                                m.toLowerCase().includes(q) ||
+                                p.name.toLowerCase().includes(q)
+                            );
+                          if (candidates.length === 0) return null;
+                          return (
+                            <div key={p.id} className="px-1">
+                              <div
+                                className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {p.name}
+                              </div>
+                              {candidates.map((m) => {
+                                const active =
+                                  bot.providerId === p.id && bot.model === m;
+                                return (
+                                  <button
+                                    key={`${p.id}-${m}`}
+                                    onClick={() => {
+                                      onQuickSwitchModel(p.id, m);
+                                      setShowModelMenu(false);
+                                    }}
+                                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs"
+                                    style={{ color: "var(--text-primary)" }}
+                                  >
+                                    <span className="truncate font-mono text-[11px]">
+                                      {m}
+                                    </span>
+                                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })}
+                    </div>
+
+                    <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
+                    <button
+                      onClick={() => {
+                        setShowModelMenu(false);
+                        onOpenProviders();
+                      }}
+                      className="btn-ghost w-full rounded-lg px-2.5 py-1.5 text-left text-[11.5px]"
+                    >
+                      Manage API Providers...
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {isStreaming ? (
               <button
                 onClick={onStopRun}
-                className="flex h-8 items-center gap-1.5 rounded-xl bg-rose-500/20 px-3 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/30"
+                className="flex h-8 items-center gap-1.5 rounded-xl bg-rose-500/20 px-3 text-xs font-medium text-rose-300 hover:bg-rose-500/30 active:scale-95"
               >
                 <Square className="h-3 w-3 fill-current" />
                 <span>Stop</span>
@@ -791,8 +797,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <button
                 onClick={handleSubmit}
                 disabled={!draft.trim()}
-                className="flex h-8 w-8 items-center justify-center rounded-xl text-black transition-opacity disabled:opacity-30"
-                style={{ backgroundColor: bot.accentColor }}
+                className="btn-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
                 title="Send (Enter)"
               >
                 <Send className="h-3.5 w-3.5" />

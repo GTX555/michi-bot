@@ -6,7 +6,7 @@ import {
   type ProviderConfig,
   type SidebarSection,
 } from "../types";
-import { ACCENT_COLORS, AVATAR_SHAPES, BotAvatar } from "../lib/avatars";
+import { BotAvatar, DEFAULT_ACCENT, MICHI_VARIANTS } from "../lib/avatars";
 import { api } from "../lib/api";
 
 interface BotDetailsDrawerProps {
@@ -29,7 +29,6 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
   const [name, setName] = useState(bot.name);
   const [role, setRole] = useState(bot.role);
   const [avatarShape, setAvatarShape] = useState(bot.avatarShape);
-  const [accentColor, setAccentColor] = useState(bot.accentColor);
   const [sectionId, setSectionId] = useState(bot.sectionId);
   const [isPinned, setIsPinned] = useState(bot.isPinned);
   const [systemPrompt, setSystemPrompt] = useState(bot.systemPrompt);
@@ -47,7 +46,6 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
     setName(bot.name);
     setRole(bot.role);
     setAvatarShape(bot.avatarShape);
-    setAccentColor(bot.accentColor);
     setSectionId(bot.sectionId);
     setIsPinned(bot.isPinned);
     setSystemPrompt(bot.systemPrompt);
@@ -79,7 +77,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
         name,
         role,
         avatarShape,
-        accentColor,
+        accentColor: DEFAULT_ACCENT,
         sectionId,
         isPinned,
         systemPrompt,
@@ -128,7 +126,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
 
   return (
     <aside
-      className="flex h-full w-[380px] shrink-0 flex-col border-l"
+      className="animate-slide-right flex h-full w-[380px] shrink-0 flex-col border-l"
       style={{
         backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-subtle)",
@@ -143,8 +141,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
         </span>
         <button
           onClick={onClose}
-          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)]"
-          style={{ color: "var(--text-muted)" }}
+          className="btn-ghost flex h-7 w-7 items-center justify-center rounded-lg"
         >
           <X className="h-4 w-4" />
         </button>
@@ -153,7 +150,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
       <form onSubmit={handleSave} className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
         {/* Identity Preview */}
         <div className="flex items-center gap-3">
-          <BotAvatar shape={avatarShape} color={accentColor} size="lg" />
+          <BotAvatar shape={avatarShape} size="lg" />
           <div className="flex-1 space-y-1.5">
             <input
               type="text"
@@ -161,7 +158,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
               onChange={(e) => setName(e.target.value)}
               placeholder="Bot Name"
               required
-              className="w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold outline-none"
+              className="w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold outline-none focus:border-[var(--border-strong)]"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-subtle)",
@@ -173,7 +170,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
               value={role}
               onChange={(e) => setRole(e.target.value)}
               placeholder="Role / Specialty"
-              className="w-full rounded-lg border px-2.5 py-1 text-xs outline-none"
+              className="w-full rounded-lg border px-2.5 py-1 text-xs outline-none focus:border-[var(--border-strong)]"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-subtle)",
@@ -183,49 +180,39 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
           </div>
         </div>
 
-        {/* Shape & Color Picker */}
+        {/* Michi Variant Picker */}
         <div className="space-y-2">
           <label className="block font-medium" style={{ color: "var(--text-secondary)" }}>
-            Shape & Accent Color
+            Michi Picture Variant
           </label>
           <div className="grid grid-cols-4 gap-1.5">
-            {AVATAR_SHAPES.map((s) => (
-              <button
-                type="button"
-                key={s.id}
-                onClick={() => setAvatarShape(s.id)}
-                className="flex flex-col items-center gap-1 rounded-lg border py-1.5 transition-colors"
-                style={{
-                  backgroundColor:
-                    avatarShape === s.id ? "var(--bg-elevated)" : "var(--bg-app)",
-                  borderColor:
-                    avatarShape === s.id ? accentColor : "var(--border-subtle)",
-                }}
-              >
-                <BotAvatar shape={s.id} color={accentColor} size="xs" />
-                <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-                  {s.label}
-                </span>
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-2 pt-1">
-            {ACCENT_COLORS.map((c) => (
-              <button
-                type="button"
-                key={c.hex}
-                onClick={() => setAccentColor(c.hex)}
-                title={c.name}
-                className="h-6 w-6 rounded-full border-2 transition-transform hover:scale-110"
-                style={{
-                  backgroundColor: c.hex,
-                  borderColor:
-                    accentColor.toLowerCase() === c.hex.toLowerCase()
-                      ? "#FFFFFF"
-                      : "transparent",
-                }}
-              />
-            ))}
+            {MICHI_VARIANTS.map((v) => {
+              const selected = avatarShape === v.id;
+              return (
+                <button
+                  type="button"
+                  key={v.id}
+                  onClick={() => setAvatarShape(v.id)}
+                  className="group flex flex-col items-center gap-1 rounded-lg border py-1.5 transition-all hover:bg-[var(--bg-hover)] active:scale-95"
+                  style={{
+                    backgroundColor: selected ? "var(--bg-elevated)" : "var(--bg-app)",
+                    borderColor: selected
+                      ? "var(--text-primary)"
+                      : "var(--border-subtle)",
+                  }}
+                >
+                  <img
+                    src={v.src}
+                    alt={v.label}
+                    draggable={false}
+                    className="h-8 w-8 rounded-md object-cover transition-transform duration-150 group-hover:scale-105"
+                  />
+                  <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                    {v.label}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -254,7 +241,8 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
           </div>
 
           <div className="flex items-end">
-            <label className="flex w-full cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1.5"
+            <label
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1.5 transition-colors hover:border-[var(--border-strong)]"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-subtle)",
@@ -263,8 +251,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
               <span style={{ color: "var(--text-primary)" }}>Pin to Top</span>
               <input
                 type="checkbox"
-                checked={bot.isPrimary || isPinned}
-                disabled={bot.isPrimary}
+                checked={isPinned}
                 onChange={(e) => setIsPinned(e.target.checked)}
               />
             </label>
@@ -272,9 +259,15 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
         </div>
 
         {/* LLM Provider & Model */}
-        <div className="space-y-2 rounded-xl border p-3" style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-subtle)" }}>
+        <div
+          className="space-y-2 rounded-xl border p-3"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
           <div className="font-semibold" style={{ color: "var(--text-primary)" }}>
-            Model Routing
+            Model Override
           </div>
           <div>
             <label className="mb-1 block" style={{ color: "var(--text-secondary)" }}>
@@ -373,7 +366,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
             rows={5}
             value={systemPrompt}
             onChange={(e) => setSystemPrompt(e.target.value)}
-            className="w-full rounded-xl border p-2.5 text-xs leading-relaxed outline-none"
+            className="w-full rounded-xl border p-2.5 text-xs leading-relaxed outline-none focus:border-[var(--border-strong)]"
             style={{
               backgroundColor: "var(--bg-app)",
               borderColor: "var(--border-subtle)",
@@ -415,12 +408,14 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
                 type="button"
                 key={pol.id}
                 onClick={() => setApprovalMode(pol.id)}
-                className="rounded-lg border py-1.5 text-[11px] font-medium transition-colors"
+                className="rounded-lg border py-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                 style={{
                   backgroundColor:
                     approvalMode === pol.id ? "var(--bg-elevated)" : "var(--bg-app)",
                   borderColor:
-                    approvalMode === pol.id ? accentColor : "var(--border-subtle)",
+                    approvalMode === pol.id
+                      ? "var(--text-primary)"
+                      : "var(--border-subtle)",
                   color:
                     approvalMode === pol.id
                       ? "var(--text-primary)"
@@ -444,10 +439,12 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
               return (
                 <label
                   key={t.id}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5"
+                  className="flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     backgroundColor: "var(--bg-app)",
-                    borderColor: checked ? `${accentColor}55` : "var(--border-subtle)",
+                    borderColor: checked
+                      ? "var(--border-strong)"
+                      : "var(--border-subtle)",
                   }}
                 >
                   <input
@@ -463,7 +460,14 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
         </div>
 
         {notice && (
-          <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-cyan-300">
+          <div
+            className="animate-fade-in rounded-lg border px-3 py-2"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              color: "var(--text-primary)",
+            }}
+          >
             {notice}
           </div>
         )}
@@ -472,8 +476,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
           <button
             type="submit"
             disabled={saving}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 font-semibold text-black transition-opacity hover:opacity-90"
-            style={{ backgroundColor: accentColor }}
+            className="btn-primary flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 font-semibold"
           >
             <Save className="h-3.5 w-3.5" />
             <span>{saving ? "Saving..." : "Save Changes"}</span>
@@ -482,27 +485,21 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
           <button
             type="button"
             onClick={handleExportTemplate}
-            title="Share / Export Bot as JSON Template"
-            className="flex h-9 items-center gap-1 rounded-xl border px-3 hover:bg-[var(--bg-hover)]"
-            style={{
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
+            title="Export Bot as JSON Template"
+            className="btn-secondary flex h-9 items-center gap-1 rounded-xl px-3"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export</span>
           </button>
 
-          {!bot.isPrimary && (
-            <button
-              type="button"
-              onClick={handleDelete}
-              title="Delete Bot"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleDelete}
+            title="Delete Bot"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 active:scale-95"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
         </div>
       </form>
     </aside>

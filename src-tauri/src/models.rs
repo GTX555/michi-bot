@@ -130,6 +130,10 @@ pub struct PendingApproval {
     pub created_at: String,
 }
 
+fn default_update_repo() -> String {
+    "GTX555/michi-bot".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -141,6 +145,8 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     pub notifications_enabled: bool,
     pub workspaces_root: String,
+    #[serde(default = "default_update_repo")]
+    pub update_repo: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,6 +240,30 @@ pub struct SaveRoutineInput {
     pub schedule_type: String,
     pub schedule_value: String,
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub update_available: bool,
+    pub current_version: String,
+    pub latest_version: String,
+    pub release_name: String,
+    pub release_notes: String,
+    pub release_url: String,
+    pub download_url: Option<String>,
+    pub asset_name: Option<String>,
+    pub asset_size: u64,
+    pub asset_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgress {
+    pub stage: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

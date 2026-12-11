@@ -20,10 +20,11 @@ import { BotAvatar } from "../lib/avatars";
 interface SidebarProps {
   bots: Bot[];
   sections: SidebarSection[];
-  activeBotId: string;
+  activeBotId: string | null;
   activeView: MainView;
   pendingApprovals: PendingApproval[];
   hasConfiguredProvider: boolean;
+  updateAvailable: boolean;
   onSelectBot: (botId: string) => void;
   onSelectView: (view: MainView) => void;
   onOpenNewBot: () => void;
@@ -34,16 +35,16 @@ interface SidebarProps {
   onDeleteSection: (id: string) => void;
 }
 
-function statusSubtitle(bot: Bot): { text: string; highlight?: string } {
+function statusSubtitle(bot: Bot): { text: string; active: boolean } {
   switch (bot.status) {
     case "thinking":
-      return { text: "Thinking...", highlight: "#22D3EE" };
+      return { text: "Thinking...", active: true };
     case "running":
-      return { text: "Running tool...", highlight: "#34D399" };
+      return { text: "Running tool...", active: true };
     case "awaiting_approval":
-      return { text: "Needs approval", highlight: "#F59E0B" };
+      return { text: "Needs approval", active: true };
     default:
-      return { text: bot.role };
+      return { text: bot.role || "AI Teammate", active: false };
   }
 }
 
@@ -54,6 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   pendingApprovals,
   hasConfiguredProvider,
+  updateAvailable,
   onSelectBot,
   onSelectView,
   onOpenNewBot,
@@ -78,7 +80,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [bots, filter]);
 
   const pinnedBots = useMemo(
-    () => filteredBots.filter((b) => b.isPrimary || b.isPinned),
+    () => filteredBots.filter((b) => b.isPinned),
     [filteredBots]
   );
 
@@ -100,19 +102,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div
         key={bot.id}
         onClick={() => onSelectBot(bot.id)}
-        className="group relative flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 transition-all"
+        className="group relative flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 transition-all duration-150 hover:bg-[var(--bg-hover)] active:scale-[0.99]"
         style={{
-          backgroundColor: isSelected ? "var(--bg-elevated)" : "transparent",
+          backgroundColor: isSelected ? "var(--bg-elevated)" : undefined,
           boxShadow: isSelected
-            ? `inset 0 0 0 1px ${bot.accentColor}40`
+            ? "inset 0 0 0 1px var(--border-strong)"
             : "none",
         }}
       >
         <BotAvatar
           shape={bot.avatarShape}
-          color={bot.accentColor}
           size="sm"
           status={bot.status}
+          interactive
         />
 
         <div className="min-w-0 flex-1">
@@ -123,55 +125,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               {bot.name}
             </span>
-            {bot.isPrimary && (
-              <span
-                className="rounded px-1 py-0.2 text-[9px] font-semibold uppercase tracking-wider"
-                style={{
-                  backgroundColor: `${bot.accentColor}1E`,
-                  color: bot.accentColor,
-                }}
-              >
-                Core
-              </span>
-            )}
             {hasApproval && (
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" />
             )}
           </div>
           <div
             className="truncate text-[11px]"
-            style={{ color: sub.highlight || "var(--text-muted)" }}
+            style={{
+              color:
+                bot.status === "awaiting_approval"
+                  ? "#F59E0B"
+                  : sub.active
+                  ? "var(--text-primary)"
+                  : "var(--text-muted)",
+            }}
           >
             {sub.text}
           </div>
         </div>
 
-        <div className="hidden items-center gap-0.5 group-hover:flex">
-          {!bot.isPrimary && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onTogglePin(bot);
-              }}
-              title={bot.isPinned ? "Unpin bot" : "Pin to top"}
-              className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--bg-hover)]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              {bot.isPinned ? (
-                <PinOff className="h-3 w-3" />
-              ) : (
-                <Pin className="h-3 w-3" />
-              )}
-            </button>
-          )}
+        <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePin(bot);
+            }}
+            title={bot.isPinned ? "Unpin bot" : "Pin to top"}
+            className="btn-ghost flex h-6 w-6 items-center justify-center rounded-md"
+          >
+            {bot.isPinned ? (
+              <PinOff className="h-3 w-3" />
+            ) : (
+              <Pin className="h-3 w-3" />
+            )}
+          </button>
           <button
             onClick={(e) => {
               e.stopPropagation();
               onOpenBotDetails(bot.id);
             }}
             title="Bot details"
-            className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--bg-hover)]"
-            style={{ color: "var(--text-secondary)" }}
+            className="btn-ghost flex h-6 w-6 items-center justify-center rounded-md"
           >
             <SlidersHorizontal className="h-3 w-3" />
           </button>
@@ -182,7 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className="flex h-full w-[262px] shrink-0 flex-col border-r select-none"
+      className="flex h-full w-[256px] shrink-0 flex-col border-r select-none"
       style={{
         backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-subtle)",
@@ -192,99 +186,110 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="space-y-2 p-3 pb-2">
         <button
           onClick={onOpenNewBot}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-[13px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-strong)",
-            color: "var(--text-primary)",
-          }}
+          className="btn-secondary flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-[13px] font-medium"
         >
-          <Plus className="h-4 w-4 text-cyan-400" />
+          <Plus className="h-4 w-4" />
           <span>New Bot</span>
         </button>
 
-        <div
-          className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
-          style={{
-            backgroundColor: "var(--bg-app)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <Search className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
-          <input
-            type="text"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter roster..."
-            className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
-            style={{ color: "var(--text-primary)" }}
-          />
-        </div>
+        {bots.length > 0 && (
+          <div
+            className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 transition-colors focus-within:border-[var(--border-strong)]"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <Search className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
+            <input
+              type="text"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filter roster..."
+              className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+              style={{ color: "var(--text-primary)" }}
+            />
+          </div>
+        )}
       </div>
 
       {/* Roster Sections */}
       <div className="flex-1 space-y-3 overflow-y-auto px-2.5 py-1">
-        {pinnedBots.length > 0 && (
-          <div>
-            <div
-              className="mb-1 flex items-center justify-between px-2 text-[10.5px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <span>Pinned</span>
-            </div>
-            <div className="space-y-0.5">{pinnedBots.map(renderBotRow)}</div>
+        {bots.length === 0 ? (
+          <div
+            className="mx-1 mt-2 rounded-xl border border-dashed p-4 text-center text-[11.5px] leading-relaxed"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-muted)",
+            }}
+          >
+            No bots yet. Click <strong style={{ color: "var(--text-primary)" }}>New Bot</strong> above to create your first Michi Bot.
           </div>
-        )}
-
-        {sections.map((sec) => {
-          const secBots = filteredBots.filter(
-            (b) => b.sectionId === sec.id && !b.isPrimary && !b.isPinned
-          );
-          return (
-            <div key={sec.id}>
-              <div className="group mb-1 flex items-center justify-between px-1.5">
-                <button
-                  onClick={() => onToggleSectionCollapse(sec)}
-                  className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider transition-colors hover:text-[var(--text-primary)]"
+        ) : (
+          <>
+            {pinnedBots.length > 0 && (
+              <div>
+                <div
+                  className="mb-1 flex items-center justify-between px-2 text-[10.5px] font-semibold uppercase tracking-wider"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {sec.collapsed ? (
-                    <ChevronRight className="h-3 w-3" />
-                  ) : (
-                    <ChevronDown className="h-3 w-3" />
-                  )}
-                  <span>{sec.name}</span>
-                  <span className="ml-0.5 font-normal opacity-60">
-                    {secBots.length}
-                  </span>
-                </button>
-                {sections.length > 1 && (
-                  <button
-                    onClick={() => onDeleteSection(sec.id)}
-                    title="Delete section"
-                    className="hidden h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-rose-400 group-hover:flex"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                )}
+                  <span>Pinned</span>
+                </div>
+                <div className="space-y-0.5">{pinnedBots.map(renderBotRow)}</div>
               </div>
-              {!sec.collapsed && (
-                <div className="space-y-0.5">
-                  {secBots.length > 0 ? (
-                    secBots.map(renderBotRow)
-                  ) : (
-                    <div
-                      className="px-2.5 py-1.5 text-[11px]"
+            )}
+
+            {sections.map((sec) => {
+              const secBots = filteredBots.filter(
+                (b) => b.sectionId === sec.id && !b.isPinned
+              );
+              return (
+                <div key={sec.id}>
+                  <div className="group mb-1 flex items-center justify-between px-1.5">
+                    <button
+                      onClick={() => onToggleSectionCollapse(sec)}
+                      className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider hover:text-[var(--text-primary)]"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      No unpinned bots
+                      {sec.collapsed ? (
+                        <ChevronRight className="h-3 w-3" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3" />
+                      )}
+                      <span>{sec.name}</span>
+                      <span className="ml-0.5 font-normal opacity-60">
+                        {secBots.length}
+                      </span>
+                    </button>
+                    {sections.length > 1 && (
+                      <button
+                        onClick={() => onDeleteSection(sec.id)}
+                        title="Delete section"
+                        className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-hover)] hover:text-rose-400 group-hover:opacity-100"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  {!sec.collapsed && (
+                    <div className="space-y-0.5">
+                      {secBots.length > 0 ? (
+                        secBots.map(renderBotRow)
+                      ) : (
+                        <div
+                          className="px-2.5 py-1.5 text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Empty
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })}
+              );
+            })}
+          </>
+        )}
 
         {addingSection ? (
           <form onSubmit={handleAddSection} className="px-1.5">
@@ -306,7 +311,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ) : (
           <button
             onClick={() => setAddingSection(true)}
-            className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] transition-colors hover:bg-[var(--bg-hover)]"
+            className="btn-ghost flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px]"
             style={{ color: "var(--text-muted)" }}
           >
             <FolderPlus className="h-3.5 w-3.5" />
@@ -322,10 +327,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <button
           onClick={() => onSelectView("routines")}
-          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
           style={{
             backgroundColor:
-              activeView === "routines" ? "var(--bg-elevated)" : "transparent",
+              activeView === "routines" ? "var(--bg-elevated)" : undefined,
             color:
               activeView === "routines"
                 ? "var(--text-primary)"
@@ -333,17 +338,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
         >
           <span className="flex items-center gap-2.5">
-            <Clock className="h-4 w-4 text-amber-400" />
+            <Clock className="h-4 w-4" />
             <span>Routines</span>
           </span>
         </button>
 
         <button
           onClick={() => onSelectView("providers")}
-          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
           style={{
             backgroundColor:
-              activeView === "providers" ? "var(--bg-elevated)" : "transparent",
+              activeView === "providers" ? "var(--bg-elevated)" : undefined,
             color:
               activeView === "providers"
                 ? "var(--text-primary)"
@@ -351,7 +356,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
         >
           <span className="flex items-center gap-2.5">
-            <Cpu className="h-4 w-4 text-cyan-400" />
+            <Cpu className="h-4 w-4" />
             <span>API Providers</span>
           </span>
           {!hasConfiguredProvider && (
@@ -364,10 +369,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => onSelectView("settings")}
-          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
           style={{
             backgroundColor:
-              activeView === "settings" ? "var(--bg-elevated)" : "transparent",
+              activeView === "settings" ? "var(--bg-elevated)" : undefined,
             color:
               activeView === "settings"
                 ? "var(--text-primary)"
@@ -375,9 +380,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
         >
           <span className="flex items-center gap-2.5">
-            <Settings className="h-4 w-4 text-zinc-400" />
+            <Settings className="h-4 w-4" />
             <span>Settings</span>
           </span>
+          {updateAvailable && (
+            <span
+              title="App update available on GitHub"
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: "var(--accent)" }}
+            />
+          )}
         </button>
       </div>
     </aside>

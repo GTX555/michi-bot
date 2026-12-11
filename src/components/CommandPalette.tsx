@@ -36,7 +36,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       id: `bot-${b.id}`,
       label: b.name,
       sub: b.role,
-      icon: <BotAvatar shape={b.avatarShape} color={b.accentColor} size="xs" />,
+      icon: <BotAvatar shape={b.avatarShape} size="xs" />,
       action: () => {
         onSelectBot(b.id);
         onClose();
@@ -47,8 +47,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: "cmd-new-bot",
         label: "Create New Bot",
-        sub: "Add a specialized AI teammate or import JSON template",
-        icon: <Plus className="h-4 w-4 text-cyan-400" />,
+        sub: "Add a custom Michi Bot or import a JSON template",
+        icon: <Plus className="h-4 w-4" />,
         action: () => {
           onClose();
           onOpenNewBot();
@@ -58,7 +58,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "cmd-computer",
         label: "Toggle Bot Computer Panel",
         sub: "Inspect workspace files, tool logs, and persistent memory",
-        icon: <Terminal className="h-4 w-4 text-emerald-400" />,
+        icon: <Terminal className="h-4 w-4" />,
         action: () => {
           onToggleComputer();
           onClose();
@@ -68,7 +68,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "cmd-routines",
         label: "Open Scheduled Routines",
         sub: "Manage interval, daily, and cron automations",
-        icon: <Clock className="h-4 w-4 text-amber-400" />,
+        icon: <Clock className="h-4 w-4" />,
         action: () => {
           onSelectView("routines");
           onClose();
@@ -78,7 +78,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "cmd-providers",
         label: "Open API Providers",
         sub: "Configure OpenAI, Anthropic, Gemini, xAI, OpenRouter, Ollama",
-        icon: <Cpu className="h-4 w-4 text-cyan-400" />,
+        icon: <Cpu className="h-4 w-4" />,
         action: () => {
           onSelectView("providers");
           onClose();
@@ -86,9 +86,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: "cmd-settings",
-        label: "Open Settings",
-        sub: "Theme, global hotkey, tray & notifications",
-        icon: <Settings className="h-4 w-4 text-zinc-400" />,
+        label: "Open Settings & Updates",
+        sub: "App updates, theme, global hotkey, tray & notifications",
+        icon: <Settings className="h-4 w-4" />,
         action: () => {
           onSelectView("settings");
           onClose();
@@ -127,12 +127,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 pt-[14vh] p-4 backdrop-blur-sm"
+      className="animate-fade-in fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[14vh] backdrop-blur-sm"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-lg overflow-hidden rounded-2xl border"
+        className="animate-pop-in w-full max-w-lg overflow-hidden rounded-2xl border"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
@@ -180,7 +180,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   backgroundColor: i === idx ? "var(--bg-hover)" : "transparent",
                 }}
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center" style={{ color: "var(--text-secondary)" }}>
                   {item.icon}
                 </span>
                 <div className="min-w-0 flex-1">

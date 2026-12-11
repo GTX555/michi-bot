@@ -9,11 +9,13 @@ use crate::llm;
 use crate::models::{
     AppSettings, ApprovalDecision, BootstrapState, Bot, BotMemory, BotTemplate, ChatMessage,
     ConnectionTestResult, CreateBotInput, PendingApproval, ProviderConfig, Routine, RoutineRun,
-    SaveRoutineInput, SidebarSection, ToolExecutionRecord, UpdateBotInput, WorkspaceFileEntry,
+    SaveRoutineInput, SidebarSection, ToolExecutionRecord, UpdateBotInput, UpdateInfo,
+    WorkspaceFileEntry,
 };
 use crate::scheduler;
 use crate::state::AppState;
 use crate::tools;
+use crate::updater;
 
 #[tauri::command]
 pub fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState, String> {
@@ -368,4 +370,31 @@ pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Resul
     let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
     db::save_settings(&conn, &settings)?;
     Ok(settings)
+}
+
+#[tauri::command]
+pub async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
+    let repo = {
+        let conn = state.db.lock().map_err(|_| "DB lock error".to_string())?;
+        db::get_settings(&conn, &state.app_data_dir)?.update_repo
+    };
+    updater::check_for_updates(&state.http, &repo).await
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: String,
+    expected_digest: Option<String>,
+) -> Result<(), String> {
+    updater::download_and_install_update(
+        app,
+        &state.http,
+        download_url,
+        asset_name,
+        expected_digest,
+    )
+    .await
 }

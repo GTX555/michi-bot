@@ -1,42 +1,31 @@
 # Michi Bot
 
-A super-lightweight, local-first Windows desktop AI teammate workspace inspired by **xAI's Grok Bot** — powered by your own LLM API keys or local models.
+A lightweight, local-first Windows desktop AI workspace inspired by **Grok Bot** — powered by your own LLM API keys or local models.
 
-Built with **Rust + Tauri v2 + WebView2 + React + TypeScript + Tailwind CSS**, Michi Bot ships as a native Windows installer (~2.3 MB NSIS setup) with minimal memory footprint and zero bundled Chromium.
+Built with **Rust + Tauri v2 + WebView2 + React + TypeScript + Tailwind CSS**, Michi Bot ships as a native Windows installer (~2.5 MB NSIS setup) with minimal memory footprint and zero bundled Chromium.
 
 ---
 
 ## Features
 
-- **Grok Bot–Inspired Roster Workspace**: Organize specialized AI teammates (e.g. *Michi*, *Forge*, *Scout*, *Pulse*) into pinned and collapsible sidebar sections with distinct geometric avatars and accent colors.
+- **Clean Roster Workspace**: Create your own custom bots from scratch (no preset clutter), organized into pinned and collapsible sidebar sections with 8 distinct Michi portrait variants.
+- **Chatbar Model Selector**: Switch between any enabled provider and model directly from the chatbar composer while typing.
 - **Universal LLM API Support**:
-  - **OpenAI** (`gpt-4.1`, `gpt-4o`, `o3-mini`, etc.)
-  - **Anthropic** (`claude-sonnet-4`, `claude-3-7-sonnet`, `claude-3-5-haiku`, etc.)
-  - **Google Gemini** (`gemini-2.5-pro`, `gemini-2.5-flash`, etc.)
-  - **xAI (Grok)** (`grok-3`, `grok-3-mini`, etc.)
-  - **OpenRouter**, **Ollama**, **LM Studio**, **DeepSeek**, and **any custom OpenAI-compatible base URL**
+  - **OpenAI**, **Anthropic**, **Google Gemini**, **xAI (Grok)**, **OpenRouter**, **Ollama**, **LM Studio**, and **any custom OpenAI-compatible base URL**
   - Built-in **Fetch Models** & **Test Connection** diagnostics with live latency readout
-- **Local "Computer" Panel**: Every bot gets a dedicated, sandboxed workspace directory (`%LOCALAPPDATA%\MichiBot\workspaces\<bot-id>`) with three live tabs:
-  - **Files**: Browse and preview workspace files or open directly in Windows Explorer
-  - **Activity**: Full chronological audit log of PowerShell, file, web, and memory tool calls
-  - **Memory**: Persistent key-value memory stored in SQLite and injected into the bot's context across sessions
-- **Human-in-the-Loop Approval Checkpoints**:
-  - Configurable per-bot approval policies: **Sensitive** (asks before `run_command`, `write_file`, `delete_file`), **Always Ask**, or **Autonomous**
-  - Inline approval cards with **Approve Once**, **Approve for Session**, and **Reject**
-- **Scheduled Routines**: Automate recurring bot runs via **Interval** (every N minutes), **Daily** (`HH:MM`), or **Cron** expressions, with run history and Windows notifications.
-- **Native Windows Integration**:
-  - Custom frameless titlebar with **MichiNight (Dark)**, **MichiDay (Light)**, and **System Auto** themes
-  - **System Tray** minimization so routines continue running quietly in the background
-  - **Spotlight Command Palette** (`Ctrl+K` in-app, `Alt+Space` global shortcut)
-  - Export/Import portable `.json` Bot Templates (with API keys stripped)
+- **Local "Computer" Panel**: Every bot gets a sandboxed workspace directory (`%LOCALAPPDATA%\MichiBot\workspaces\<bot-id>`) with **Files**, **Activity** (tool audit log), and **Memory** (persistent SQLite key-value facts).
+- **Human-in-the-Loop Approval Checkpoints**: Configurable per-bot approval policies (`sensitive`, `always`, `autonomous`) with inline **Approve Once**, **Approve for Session**, and **Reject** cards.
+- **Scheduled Routines**: Automate recurring bot runs via `interval`, `daily` (`HH:MM`), or `cron` schedules with Windows notifications.
+- **Built-in GitHub Auto-Updater**: Checks `GTX555/michi-bot` GitHub Releases automatically and downloads, SHA-256 verifies, and installs newer versions directly from **Settings → App Updates**.
+- **Native Windows Integration**: Frameless titlebar, Dark/Light/System themes, System Tray minimization, `Alt+Space` global shortcut, and `Ctrl+K` Command Palette.
 
 ---
 
 ## Installation (Windows)
 
 Download the latest installer from the [Releases](https://github.com/GTX555/michi-bot/releases) page:
-- **NSIS Setup**: `Michi Bot_0.1.0_x64-setup.exe`
-- **MSI Installer**: `Michi Bot_0.1.0_x64_en-US.msi`
+- **NSIS Setup**: `Michi.Bot_0.2.0_x64-setup.exe`
+- **MSI Installer**: `Michi.Bot_0.2.0_x64_en-US.msi`
 
 > **Note**: Requires Windows 10/11 with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
 
@@ -44,12 +33,6 @@ Download the latest installer from the [Releases](https://github.com/GTX555/mich
 
 ## Building from Source
 
-### Prerequisites
-- [Node.js](https://nodejs.org/) 20+
-- [Rust](https://rustup.rs/) (stable MSVC toolchain)
-- Visual Studio Build Tools 2022 (Desktop development with C++)
-
-### Commands
 ```powershell
 npm install
 npm run typecheck

@@ -131,7 +131,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
 
   return (
     <aside
-      className="flex h-full w-[340px] shrink-0 flex-col border-l"
+      className="animate-slide-right flex h-full w-[340px] shrink-0 flex-col border-l"
       style={{
         backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-subtle)",
@@ -143,15 +143,14 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <div className="flex items-center gap-2">
-          <Terminal className="h-4 w-4" style={{ color: bot.accentColor }} />
+          <Terminal className="h-4 w-4" style={{ color: "var(--text-secondary)" }} />
           <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-primary)" }}>
             {bot.name}&apos;s Computer
           </span>
         </div>
         <button
           onClick={onClose}
-          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)]"
-          style={{ color: "var(--text-muted)" }}
+          className="btn-ghost flex h-7 w-7 items-center justify-center rounded-lg"
         >
           <X className="h-4 w-4" />
         </button>
@@ -172,9 +171,9 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
           <button
             key={id}
             onClick={() => setTab(id)}
-            className="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors"
+            className="btn-ghost flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium"
             style={{
-              backgroundColor: tab === id ? "var(--bg-elevated)" : "transparent",
+              backgroundColor: tab === id ? "var(--bg-elevated)" : undefined,
               color: tab === id ? "var(--text-primary)" : "var(--text-muted)",
             }}
           >
@@ -189,7 +188,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
         {tab === "files" && (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 min-w-0">
+              <div className="flex min-w-0 items-center gap-1">
                 {relDir !== "." && (
                   <button
                     onClick={() => {
@@ -197,8 +196,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
                       parts.pop();
                       setRelDir(parts.length > 0 ? parts.join("/") : ".");
                     }}
-                    className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
-                    style={{ color: "var(--text-secondary)" }}
+                    className="btn-ghost flex h-6 w-6 items-center justify-center rounded"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                   </button>
@@ -211,19 +209,14 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
                 <button
                   onClick={loadFiles}
                   title="Refresh files"
-                  className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)]"
-                  style={{ color: "var(--text-secondary)" }}
+                  className="btn-ghost flex h-7 w-7 items-center justify-center rounded-lg"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </button>
                 <button
                   onClick={() => api.openWorkspaceInExplorer(bot.id)}
                   title="Open workspace in Windows Explorer"
-                  className="flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] hover:bg-[var(--bg-hover)]"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
+                  className="btn-secondary flex h-7 items-center gap-1 rounded-lg px-2 text-[11px]"
                 >
                   <FolderOpen className="h-3 w-3" />
                   <span>Explorer</span>
@@ -233,7 +226,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
 
             {previewPath ? (
               <div
-                className="overflow-hidden rounded-xl border"
+                className="animate-fade-in overflow-hidden rounded-xl border"
                 style={{
                   backgroundColor: "var(--bg-app)",
                   borderColor: "var(--border-subtle)",
@@ -248,8 +241,8 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
                   </span>
                   <button
                     onClick={() => setPreviewPath(null)}
-                    className="text-[11px] hover:underline"
-                    style={{ color: bot.accentColor }}
+                    className="btn-ghost rounded px-1.5 py-0.5 text-[11px]"
+                    style={{ color: "var(--text-primary)" }}
                   >
                     Back
                   </button>
@@ -277,13 +270,13 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
                   <button
                     key={entry.relativePath}
                     onClick={() => openEntry(entry)}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                    className="btn-ghost flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs"
                   >
-                    <span className="flex items-center gap-2 min-w-0">
+                    <span className="flex min-w-0 items-center gap-2">
                       {entry.isDir ? (
-                        <Folder className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                        <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
                       ) : (
-                        <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: bot.accentColor }} />
+                        <FileText className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
                       )}
                       <span className="truncate" style={{ color: "var(--text-primary)" }}>
                         {entry.name}
@@ -335,7 +328,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
                           ? "bg-amber-500/15 text-amber-400"
                           : ex.status === "error"
                           ? "bg-rose-500/15 text-rose-400"
-                          : "bg-cyan-500/15 text-cyan-400"
+                          : "bg-white/10 text-[var(--text-secondary)]"
                       }`}
                     >
                       {ex.status}
@@ -375,7 +368,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
                 value={memKey}
                 onChange={(e) => setMemKey(e.target.value)}
                 placeholder="Memory key (e.g. coding_style)"
-                className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--border-strong)]"
                 style={{
                   backgroundColor: "var(--bg-app)",
                   borderColor: "var(--border-subtle)",
@@ -387,7 +380,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
                 value={memVal}
                 onChange={(e) => setMemVal(e.target.value)}
                 placeholder="Fact or preference to always remember..."
-                className="w-full resize-none rounded-lg border px-2.5 py-1.5 text-xs outline-none"
+                className="w-full resize-none rounded-lg border px-2.5 py-1.5 text-xs outline-none focus:border-[var(--border-strong)]"
                 style={{
                   backgroundColor: "var(--bg-app)",
                   borderColor: "var(--border-subtle)",
@@ -397,8 +390,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
               <button
                 type="submit"
                 disabled={!memKey.trim() || !memVal.trim()}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold text-black disabled:opacity-35"
-                style={{ backgroundColor: bot.accentColor }}
+                className="btn-primary flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add Memory</span>
@@ -427,12 +419,12 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({ bot, onClose }) =>
                     }}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-mono font-semibold" style={{ color: bot.accentColor }}>
+                      <span className="font-mono font-semibold" style={{ color: "var(--text-primary)" }}>
                         {m.key}
                       </span>
                       <button
                         onClick={() => handleDeleteMemory(m.id)}
-                        className="opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-rose-400"
+                        className="opacity-0 transition-opacity group-hover:opacity-100 text-[var(--text-muted)] hover:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

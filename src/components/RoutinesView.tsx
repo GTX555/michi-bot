@@ -18,12 +18,18 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
   const [runs, setRuns] = useState<RoutineRun[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [botId, setBotId] = useState(bots[0]?.id || "bot-michi");
+  const [botId, setBotId] = useState(bots[0]?.id || "");
   const [prompt, setPrompt] = useState("");
   const [scheduleType, setScheduleType] = useState<"interval" | "daily" | "cron">("daily");
   const [scheduleValue, setScheduleValue] = useState("09:00");
   const [enabled, setEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!botId && bots[0]?.id) {
+      setBotId(bots[0].id);
+    }
+  }, [bots, botId]);
 
   const loadData = useCallback(async () => {
     try {
@@ -48,6 +54,10 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!botId) {
+      setError("Create a bot first before scheduling a routine.");
+      return;
+    }
     setError(null);
     try {
       await api.saveRoutine({
@@ -79,7 +89,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
+    <div className="animate-fade-in flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
       <div className="mx-auto max-w-4xl space-y-6">
         <div>
           <h1 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
@@ -111,8 +121,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
                   setName("");
                   setPrompt("");
                 }}
-                className="text-xs hover:underline"
-                style={{ color: "var(--text-muted)" }}
+                className="btn-ghost rounded px-2 py-0.5 text-xs"
               >
                 Cancel edit
               </button>
@@ -126,7 +135,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
               onChange={(e) => setName(e.target.value)}
               placeholder="Routine name (e.g. Morning Brief)"
               required
-              className="rounded-xl border px-3 py-2 outline-none"
+              className="rounded-xl border px-3 py-2 outline-none focus:border-[var(--border-strong)]"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-subtle)",
@@ -137,6 +146,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
             <select
               value={botId}
               onChange={(e) => setBotId(e.target.value)}
+              disabled={bots.length === 0}
               className="rounded-xl border px-3 py-2 outline-none"
               style={{
                 backgroundColor: "var(--bg-app)",
@@ -144,11 +154,15 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
                 color: "var(--text-primary)",
               }}
             >
-              {bots.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.role})
-                </option>
-              ))}
+              {bots.length === 0 ? (
+                <option value="">No bots created yet</option>
+              ) : (
+                bots.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.role})
+                  </option>
+                ))
+              )}
             </select>
 
             <div className="flex gap-2">
@@ -184,7 +198,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
                     : "0 9 * * 1-5"
                 }
                 required
-                className="w-full rounded-xl border px-2.5 py-2 font-mono outline-none"
+                className="w-full rounded-xl border px-2.5 py-2 font-mono outline-none focus:border-[var(--border-strong)]"
                 style={{
                   backgroundColor: "var(--bg-app)",
                   borderColor: "var(--border-subtle)",
@@ -200,7 +214,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
             onChange={(e) => setPrompt(e.target.value)}
             placeholder="Task instructions sent to the bot when this routine runs..."
             required
-            className="w-full rounded-xl border p-3 outline-none"
+            className="w-full rounded-xl border p-3 outline-none focus:border-[var(--border-strong)]"
             style={{
               backgroundColor: "var(--bg-app)",
               borderColor: "var(--border-subtle)",
@@ -225,7 +239,8 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
             </label>
             <button
               type="submit"
-              className="flex items-center gap-1.5 rounded-xl bg-cyan-400 px-4 py-2 font-semibold text-black hover:opacity-90"
+              disabled={bots.length === 0}
+              className="btn-primary flex items-center gap-1.5 rounded-xl px-4 py-2 font-semibold"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{editingId ? "Update Routine" : "Create Routine"}</span>
@@ -240,7 +255,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
               className="rounded-2xl border border-dashed p-8 text-center text-xs"
               style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
             >
-              No scheduled routines yet. Create one above to run background workflows automatically.
+              No scheduled routines yet.
             </div>
           ) : (
             routines.map((r) => {
@@ -254,13 +269,11 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  <div className="flex items-start gap-3 min-w-0">
-                    {bot && (
-                      <BotAvatar shape={bot.avatarShape} color={bot.accentColor} size="sm" />
-                    )}
+                  <div className="flex min-w-0 items-start gap-3">
+                    {bot && <BotAvatar shape={bot.avatarShape} size="sm" />}
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm" style={{ color: "var(--text-primary)" }}>
+                        <span className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
                           {r.name}
                         </span>
                         <span
@@ -292,22 +305,18 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
                     <button
                       onClick={() => api.runRoutineNow(r.id)}
                       title="Run now"
-                      className="flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
+                      className="btn-secondary flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium"
                     >
-                      <Play className="h-3 w-3 text-emerald-400" />
+                      <Play className="h-3 w-3" />
                       <span>Run</span>
                     </button>
                     <button
                       onClick={() => api.toggleRoutine(r.id, !r.enabled).then(loadData)}
                       title={r.enabled ? "Pause routine" : "Enable routine"}
-                      className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${
+                      className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
                         r.enabled
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                          : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                          : "btn-secondary"
                       }`}
                     >
                       <Power className="h-3 w-3" />
@@ -315,17 +324,13 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
                     </button>
                     <button
                       onClick={() => startEdit(r)}
-                      className="rounded-lg border px-2.5 py-1.5 text-xs hover:bg-[var(--bg-hover)]"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
+                      className="btn-secondary rounded-lg px-2.5 py-1.5 text-xs"
                     >
                       Edit
                     </button>
                     <button
                       onClick={() => api.deleteRoutine(r.id).then(loadData)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/20 text-rose-400 hover:bg-rose-500/10"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/20 text-rose-400 hover:bg-rose-500/10 active:scale-95"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -350,7 +355,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
                   <div
                     key={run.id}
                     onClick={() => onOpenBotChat(run.botId)}
-                    className="flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs hover:bg-[var(--bg-hover)]"
+                    className="card-interactive flex cursor-pointer items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
@@ -368,7 +373,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
                               ? "bg-emerald-500/15 text-emerald-400"
                               : run.status === "error"
                               ? "bg-rose-500/15 text-rose-400"
-                              : "bg-cyan-500/15 text-cyan-400"
+                              : "bg-white/10 text-[var(--text-secondary)]"
                           }`}
                         >
                           {run.status}

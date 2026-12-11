@@ -6,6 +6,7 @@ mod models;
 mod scheduler;
 mod state;
 mod tools;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -176,6 +177,8 @@ pub fn run() {
             commands::run_routine_now,
             commands::get_routine_runs,
             commands::save_settings,
+            commands::check_for_updates,
+            commands::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Michi Bot");

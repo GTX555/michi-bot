@@ -1,7 +1,11 @@
 import React, { useState } from "react";
-import { X, Upload, Sparkles } from "lucide-react";
+import { X, Upload } from "lucide-react";
 import type { Bot, BotTemplate, SidebarSection } from "../types";
-import { ACCENT_COLORS, AVATAR_SHAPES, BotAvatar } from "../lib/avatars";
+import {
+  BotAvatar,
+  DEFAULT_ACCENT,
+  MICHI_VARIANTS,
+} from "../lib/avatars";
 import { api } from "../lib/api";
 
 interface NewBotModalProps {
@@ -10,109 +14,21 @@ interface NewBotModalProps {
   onCreated: (bot: Bot) => void;
 }
 
-const TEMPLATES: {
-  id: string;
-  label: string;
-  name: string;
-  role: string;
-  shape: string;
-  color: string;
-  prompt: string;
-  tools: string[];
-}[] = [
-  {
-    id: "blank",
-    label: "Blank Teammate",
-    name: "Nova",
-    role: "General Assistant",
-    shape: "orb",
-    color: "#38BDF8",
-    prompt:
-      "You are Nova, a capable AI teammate inside Michi Bot. Be clear, structured, and verify results before reporting back.",
-    tools: [
-      "list_files",
-      "read_file",
-      "write_file",
-      "delete_file",
-      "run_command",
-      "web_fetch",
-      "save_memory",
-      "delete_memory",
-    ],
-  },
-  {
-    id: "coder",
-    label: "Code Engineer",
-    name: "Koda",
-    role: "Full-Stack Developer",
-    shape: "cube",
-    color: "#A78BFA",
-    prompt:
-      "You are Koda, an expert software engineer. Write modular, well-tested code inside your workspace and run build/test commands to verify every change.",
-    tools: [
-      "list_files",
-      "read_file",
-      "write_file",
-      "delete_file",
-      "run_command",
-      "save_memory",
-    ],
-  },
-  {
-    id: "researcher",
-    label: "Web Analyst",
-    name: "Vega",
-    role: "Research & Synthesis",
-    shape: "spark",
-    color: "#34D399",
-    prompt:
-      "You are Vega, an analytical researcher. Fetch sources with `web_fetch`, cross-check claims, and save concise Markdown reports in your workspace.",
-    tools: ["list_files", "read_file", "write_file", "web_fetch", "save_memory"],
-  },
-  {
-    id: "ops",
-    label: "Routine Ops",
-    name: "Atlas",
-    role: "Automation & Briefings",
-    shape: "diamond",
-    color: "#FB923C",
-    prompt:
-      "You are Atlas, an automation operator. Track checklists, summarize logs, and keep persistent memories updated across scheduled runs.",
-    tools: [
-      "list_files",
-      "read_file",
-      "write_file",
-      "run_command",
-      "web_fetch",
-      "save_memory",
-      "delete_memory",
-    ],
-  },
-];
+const DEFAULT_PROMPT =
+  "You are a capable AI teammate inside Michi Bot. Be clear, direct, and verify outcomes inside your workspace.";
 
 export const NewBotModal: React.FC<NewBotModalProps> = ({
   sections,
   onClose,
   onCreated,
 }) => {
-  const [name, setName] = useState("Nova");
-  const [role, setRole] = useState("General Assistant");
-  const [shape, setShape] = useState("orb");
-  const [color, setColor] = useState("#38BDF8");
-  const [sectionId, setSectionId] = useState(sections[0]?.id || "sec-workspace");
-  const [prompt, setPrompt] = useState(TEMPLATES[0].prompt);
-  const [tools, setTools] = useState<string[]>(TEMPLATES[0].tools);
+  const [name, setName] = useState("");
+  const [role, setRole] = useState("");
+  const [variant, setVariant] = useState("classic");
+  const [sectionId, setSectionId] = useState(sections[0]?.id || "sec-bots");
+  const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const applyTemplate = (tpl: (typeof TEMPLATES)[number]) => {
-    setName(tpl.name);
-    setRole(tpl.role);
-    setShape(tpl.shape);
-    setColor(tpl.color);
-    setPrompt(tpl.prompt);
-    setTools(tpl.tools);
-  };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -138,11 +54,10 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
       const bot = await api.createBot({
         name: name.trim(),
         role: role.trim() || "AI Teammate",
-        avatarShape: shape,
-        accentColor: color,
+        avatarShape: variant,
+        accentColor: DEFAULT_ACCENT,
         sectionId,
-        systemPrompt: prompt,
-        enabledTools: tools,
+        systemPrompt: prompt.trim() || DEFAULT_PROMPT,
       });
       onCreated(bot);
     } catch (err) {
@@ -152,9 +67,13 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+    <div
+      onClick={onClose}
+      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+    >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-2xl border"
+        onClick={(e) => e.stopPropagation()}
+        className="animate-pop-in w-full max-w-lg overflow-hidden rounded-2xl border"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
@@ -165,46 +84,12 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
           className="flex items-center justify-between border-b px-5 py-3.5"
           style={{ borderColor: "var(--border-subtle)" }}
         >
+          <span className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+            Create New Bot
+          </span>
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-cyan-400" />
-            <span className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-              Create New Bot
-            </span>
-          </div>
-          <button
-            onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)]"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={handleCreate} className="space-y-4 p-5 text-xs">
-          {/* Starter Templates */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {TEMPLATES.map((tpl) => (
-              <button
-                type="button"
-                key={tpl.id}
-                onClick={() => applyTemplate(tpl)}
-                className="rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                style={{
-                  backgroundColor: "var(--bg-app)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {tpl.label}
-              </button>
-            ))}
             <label
-              className="ml-auto flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
-              style={{
-                backgroundColor: "var(--bg-app)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
+              className="btn-secondary flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium"
             >
               <Upload className="h-3 w-3" />
               <span>Import JSON</span>
@@ -215,18 +100,27 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                 className="hidden"
               />
             </label>
+            <button
+              onClick={onClose}
+              className="btn-ghost flex h-7 w-7 items-center justify-center rounded-lg"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
+        </div>
 
+        <form onSubmit={handleCreate} className="space-y-4 p-5 text-xs">
           <div className="flex items-center gap-3.5">
-            <BotAvatar shape={shape} color={color} size="xl" />
+            <BotAvatar shape={variant} size="xl" />
             <div className="flex-1 space-y-2">
               <input
+                autoFocus
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Bot Name"
+                placeholder="Bot name (e.g. Michi)"
                 required
-                className="w-full rounded-xl border px-3 py-2 text-sm font-semibold outline-none"
+                className="w-full rounded-xl border px-3 py-2 text-sm font-semibold outline-none transition-colors focus:border-[var(--border-strong)]"
                 style={{
                   backgroundColor: "var(--bg-app)",
                   borderColor: "var(--border-subtle)",
@@ -238,8 +132,8 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                   type="text"
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  placeholder="Role"
-                  className="rounded-xl border px-3 py-1.5 outline-none"
+                  placeholder="Role (optional)"
+                  className="rounded-xl border px-3 py-1.5 outline-none transition-colors focus:border-[var(--border-strong)]"
                   style={{
                     backgroundColor: "var(--bg-app)",
                     borderColor: "var(--border-subtle)",
@@ -266,40 +160,46 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
             </div>
           </div>
 
-          {/* Shapes & Colors */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {AVATAR_SHAPES.map((s) => (
-                <button
-                  type="button"
-                  key={s.id}
-                  onClick={() => setShape(s.id)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
-                  style={{
-                    backgroundColor: "var(--bg-app)",
-                    borderColor: shape === s.id ? color : "var(--border-subtle)",
-                  }}
-                >
-                  <BotAvatar shape={s.id} color={color} size="xs" />
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2">
-              {ACCENT_COLORS.map((c) => (
-                <button
-                  type="button"
-                  key={c.hex}
-                  onClick={() => setColor(c.hex)}
-                  className="h-6 w-6 rounded-full border-2 transition-transform hover:scale-110"
-                  style={{
-                    backgroundColor: c.hex,
-                    borderColor:
-                      color.toLowerCase() === c.hex.toLowerCase()
-                        ? "#FFFFFF"
-                        : "transparent",
-                  }}
-                />
-              ))}
+          {/* 8 Michi Variants Picker */}
+          <div className="space-y-1.5">
+            <label className="block font-medium" style={{ color: "var(--text-secondary)" }}>
+              Choose Michi Look
+            </label>
+            <div className="grid grid-cols-4 gap-2">
+              {MICHI_VARIANTS.map((v) => {
+                const selected = variant === v.id;
+                return (
+                  <button
+                    type="button"
+                    key={v.id}
+                    onClick={() => setVariant(v.id)}
+                    className="group flex flex-col items-center gap-1.5 rounded-xl border p-2 transition-all hover:bg-[var(--bg-hover)] active:scale-95"
+                    style={{
+                      backgroundColor: selected ? "var(--bg-app)" : "transparent",
+                      borderColor: selected
+                        ? "var(--text-primary)"
+                        : "var(--border-subtle)",
+                    }}
+                  >
+                    <img
+                      src={v.src}
+                      alt={v.label}
+                      draggable={false}
+                      className="h-10 w-10 rounded-lg object-cover transition-transform duration-150 group-hover:scale-105"
+                    />
+                    <span
+                      className="text-[10.5px] font-medium"
+                      style={{
+                        color: selected
+                          ? "var(--text-primary)"
+                          : "var(--text-muted)",
+                      }}
+                    >
+                      {v.label}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -308,10 +208,10 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
               System Instructions
             </label>
             <textarea
-              rows={4}
+              rows={3}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              className="w-full rounded-xl border p-2.5 leading-relaxed outline-none"
+              className="w-full rounded-xl border p-2.5 leading-relaxed outline-none transition-colors focus:border-[var(--border-strong)]"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-subtle)",
@@ -330,19 +230,14 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border px-4 py-2 font-medium hover:bg-[var(--bg-hover)]"
-              style={{
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
+              className="btn-secondary rounded-xl px-4 py-2 font-medium"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={busy || !name.trim()}
-              className="rounded-xl px-5 py-2 font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
-              style={{ backgroundColor: color }}
+              className="btn-primary rounded-xl px-5 py-2 font-semibold"
             >
               {busy ? "Creating..." : "Create Bot"}
             </button>

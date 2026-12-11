@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { Plus, Cpu } from "lucide-react";
 import type {
   AppSettings,
   Bot,
@@ -11,8 +12,10 @@ import type {
   RightPanelMode,
   SidebarSection,
   ToolExecutionRecord,
+  UpdateInfo,
 } from "./types";
 import { api } from "./lib/api";
+import { MICHI_LOGO } from "./lib/avatars";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { ChatPane, type LiveStreamState } from "./components/ChatPane";
@@ -42,7 +45,7 @@ export function App() {
   const [providers, setProviders] = useState<ProviderConfig[]>([]);
   const [sections, setSections] = useState<SidebarSection[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
-  const [activeBotId, setActiveBotId] = useState<string>("bot-michi");
+  const [activeBotId, setActiveBotId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<MainView>("chat");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [rightPanel, setRightPanel] = useState<RightPanelMode>("none");
@@ -52,6 +55,7 @@ export function App() {
   const [showNewBot, setShowNewBot] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
 
   const loadMessages = useCallback(async (botId: string) => {
     try {
@@ -71,28 +75,33 @@ export function App() {
         setSections(boot.sections);
         setBots(boot.bots);
         setPendingApprovals(boot.pendingApprovals);
-        const firstId =
-          boot.bots.find((b) => b.isPrimary)?.id || boot.bots[0]?.id || "bot-michi";
+        const firstId = boot.bots[0]?.id ?? null;
         setActiveBotId(firstId);
-        loadMessages(firstId);
+        if (firstId) loadMessages(firstId);
       })
       .finally(() => setLoading(false));
+
+    // Quiet background update check
+    const timer = setTimeout(() => {
+      api
+        .checkForUpdates()
+        .then(setUpdateInfo)
+        .catch(() => {});
+    }, 1800);
+    return () => clearTimeout(timer);
   }, [loadMessages]);
 
-  // Apply theme attribute to document root
   const effectiveTheme = resolveTheme(settings?.theme || "dark");
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", effectiveTheme);
   }, [effectiveTheme]);
 
-  // Load messages whenever switching active bot
   useEffect(() => {
     if (activeBotId && !messagesByBot[activeBotId]) {
       loadMessages(activeBotId);
     }
   }, [activeBotId, messagesByBot, loadMessages]);
 
-  // Global keyboard shortcuts (Ctrl+K, Ctrl+B, Ctrl+N)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -110,7 +119,6 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Subscribe to Tauri backend real-time events
   useEffect(() => {
     const unsubs: (() => void)[] = [];
 
@@ -227,7 +235,7 @@ export function App() {
   }, []);
 
   const activeBot = useMemo(
-    () => bots.find((b) => b.id === activeBotId) || bots[0] || null,
+    () => (activeBotId ? bots.find((b) => b.id === activeBotId) : null) || bots[0] || null,
     [bots, activeBotId]
   );
 
@@ -365,6 +373,8 @@ export function App() {
             setActiveView("chat");
           }
         }}
+        updateInfo={updateInfo}
+        onOpenUpdates={() => setActiveView("settings")}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -372,10 +382,11 @@ export function App() {
           <Sidebar
             bots={bots}
             sections={sections}
-            activeBotId={activeBotId}
+            activeBotId={activeBot?.id ?? null}
             activeView={activeView}
             pendingApprovals={pendingApprovals}
             hasConfiguredProvider={hasConfiguredProvider}
+            updateAvailable={Boolean(updateInfo?.updateAvailable)}
             onSelectBot={(id) => {
               setActiveBotId(id);
               setActiveView("chat");
@@ -393,6 +404,48 @@ export function App() {
             onCreateSection={handleCreateSection}
             onDeleteSection={handleDeleteSection}
           />
+        )}
+
+        {activeView === "chat" && !activeBot && (
+          <div
+            className="animate-pop-in flex flex-1 flex-col items-center justify-center p-8 text-center"
+            style={{ backgroundColor: "var(--bg-app)" }}
+          >
+            <img
+              src={MICHI_LOGO}
+              alt="Michi Bot"
+              draggable={false}
+              className="h-20 w-20 rounded-2xl border object-cover shadow-lg"
+              style={{ borderColor: "var(--border-strong)" }}
+            />
+            <h1
+              className="mt-5 text-xl font-semibold tracking-tight"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Michi Bot
+            </h1>
+            <p className="mt-1.5 max-w-sm text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+              Create your own AI bot with a dedicated workspace, custom instructions, and any LLM API.
+            </p>
+            <div className="mt-6 flex items-center gap-2.5">
+              <button
+                onClick={() => setShowNewBot(true)}
+                className="btn-primary flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Create Bot</span>
+              </button>
+              {!hasConfiguredProvider && (
+                <button
+                  onClick={() => setActiveView("providers")}
+                  className="btn-secondary flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium"
+                >
+                  <Cpu className="h-3.5 w-3.5" />
+                  <span>API Providers</span>
+                </button>
+              )}
+            </div>
+          </div>
         )}
 
         {activeView === "chat" && activeBot && (
@@ -445,7 +498,7 @@ export function App() {
                 onDeleted={(deletedId) => {
                   const remaining = bots.filter((b) => b.id !== deletedId);
                   setBots(remaining);
-                  setActiveBotId(remaining[0]?.id || "bot-michi");
+                  setActiveBotId(remaining[0]?.id ?? null);
                   setRightPanel("none");
                 }}
               />
@@ -476,6 +529,8 @@ export function App() {
           <SettingsView
             settings={settings}
             providers={providers}
+            updateInfo={updateInfo}
+            onUpdateInfoChanged={setUpdateInfo}
             onSettingsChanged={setSettings}
           />
         )}

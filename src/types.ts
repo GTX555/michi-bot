@@ -1,12 +1,12 @@
 export type AvatarShape =
-  | "michi"
-  | "clover"
-  | "orb"
-  | "hex"
-  | "spark"
-  | "diamond"
-  | "cube"
-  | "ghost";
+  | "classic"
+  | "noir"
+  | "shades"
+  | "pixel"
+  | "coder"
+  | "boss"
+  | "sketch"
+  | "film";
 
 export type BotStatus = "idle" | "thinking" | "running" | "awaiting_approval";
 export type ApprovalPolicy = "sensitive" | "always" | "autonomous";
@@ -143,6 +143,27 @@ export interface AppSettings {
   minimizeToTray: boolean;
   notificationsEnabled: boolean;
   workspacesRoot: string;
+  updateRepo: string;
+}
+
+export interface UpdateInfo {
+  updateAvailable: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  assetName: string | null;
+  assetSize: number;
+  assetDigest: string | null;
+}
+
+export interface UpdateProgress {
+  stage: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
 }
 
 export interface WorkspaceFileEntry {

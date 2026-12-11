@@ -1,6 +1,6 @@
 [package]
 name = "michi-bot"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight Grok Bot-inspired Windows AI teammate workspace supporting any LLM API"
 authors = ["Luis Hauser"]
 license = "MIT"
@@ -26,6 +26,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 cron = "0.15"
+sha2 = "0.11"
 
 [profile.release]
 panic = "abort"
