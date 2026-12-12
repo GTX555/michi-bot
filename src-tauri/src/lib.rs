@@ -1,5 +1,6 @@
 mod agent;
 mod agy;
+mod browser;
 mod commands;
 mod db;
 mod llm;
@@ -202,6 +203,13 @@ pub fn run() {
             commands::test_plugin,
             commands::start_google_oauth,
             commands::import_gh_cli_token,
+            commands::preview_browser_navigate,
+            commands::preview_browser_set_bounds,
+            commands::preview_browser_hide,
+            commands::preview_browser_show,
+            commands::preview_browser_back,
+            commands::preview_browser_forward,
+            commands::preview_browser_reload,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Michi Bot");

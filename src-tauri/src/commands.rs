@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::agent;
 use crate::agy;
+use crate::browser;
 use crate::db;
 use crate::llm;
 use crate::models::{
@@ -597,4 +598,53 @@ pub async fn start_google_oauth(
 #[tauri::command]
 pub async fn import_gh_cli_token() -> Result<String, String> {
     plugins::import_gh_cli_token().await
+}
+
+#[tauri::command]
+pub async fn preview_browser_navigate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<String, String> {
+    browser::navigate(app, &state, url, x, y, width, height).await
+}
+
+#[tauri::command]
+pub async fn preview_browser_set_bounds(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    browser::set_bounds(&app, x, y, width, height)
+}
+
+#[tauri::command]
+pub async fn preview_browser_hide(app: AppHandle) -> Result<(), String> {
+    browser::hide(&app)
+}
+
+#[tauri::command]
+pub async fn preview_browser_show(app: AppHandle) -> Result<(), String> {
+    browser::show(&app)
+}
+
+#[tauri::command]
+pub async fn preview_browser_back(app: AppHandle) -> Result<(), String> {
+    browser::go_back(&app)
+}
+
+#[tauri::command]
+pub async fn preview_browser_forward(app: AppHandle) -> Result<(), String> {
+    browser::go_forward(&app)
+}
+
+#[tauri::command]
+pub async fn preview_browser_reload(app: AppHandle) -> Result<(), String> {
+    browser::reload(&app)
 }

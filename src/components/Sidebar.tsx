@@ -106,17 +106,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div
         key={bot.id}
         onClick={() => onSelectBot(bot.id)}
-        className="group relative flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 transition-all duration-150 hover:bg-[var(--bg-hover)] active:scale-[0.99]"
+        className="group relative flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-150 hover:bg-[var(--bg-hover)]"
         style={{
           backgroundColor: isSelected ? "var(--bg-elevated)" : undefined,
-          boxShadow: isSelected
-            ? "inset 0 0 0 1px var(--border-strong)"
-            : "none",
         }}
       >
+        {isSelected && (
+          <span
+            className="absolute bottom-1.5 left-0 top-1.5 w-[2px] rounded-full"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
+
         <BotAvatar
           shape={bot.avatarShape}
-          size="sm"
+          size="xs"
           status={bot.status}
           interactive
         />
@@ -124,17 +128,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span
-              className="truncate text-[13px] font-medium"
-              style={{ color: "var(--text-primary)" }}
+              className="truncate text-[12.5px] font-medium"
+              style={{
+                color: isSelected ? "var(--text-primary)" : "var(--text-secondary)",
+              }}
             >
               {bot.name}
             </span>
             {hasApproval && (
-              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <ShieldAlert className="h-3 w-3 shrink-0 text-amber-400" />
             )}
           </div>
           <div
-            className="truncate text-[11px]"
+            className="truncate text-[10.5px]"
             style={{
               color:
                 bot.status === "awaiting_approval"
@@ -180,37 +186,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className="flex h-full w-[256px] shrink-0 flex-col border-r select-none"
+      className="flex h-full w-[244px] shrink-0 flex-col border-r select-none"
       style={{
         backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-subtle)",
       }}
     >
-      {/* Top Action: + New Bot & Filter */}
-      <div className="space-y-2 p-3 pb-2">
-        <button
-          onClick={onOpenNewBot}
-          className="btn-secondary flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-[13px] font-medium"
-        >
-          <Plus className="h-4 w-4" />
-          <span>New Bot</span>
-        </button>
+      {/* Top Action: Agents Header + Compact New Bot + Filter */}
+      <div className="space-y-2 px-3 pb-2 pt-3">
+        <div className="flex items-center justify-between px-1">
+          <span
+            className="text-[10.5px] font-semibold uppercase tracking-wider"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Agents
+          </span>
+          <button
+            onClick={onOpenNewBot}
+            className="btn-secondary flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium"
+            title="Create New Bot (Ctrl+N)"
+          >
+            <Plus className="h-3 w-3" />
+            <span>New Bot</span>
+          </button>
+        </div>
 
         {bots.length > 0 && (
           <div
-            className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 transition-colors focus-within:border-[var(--border-strong)]"
+            className="flex h-7 items-center gap-2 rounded-lg border px-2 transition-colors focus-within:border-[var(--border-strong)]"
             style={{
               backgroundColor: "var(--bg-app)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            <Search className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
+            <Search className="h-3 w-3 shrink-0" style={{ color: "var(--text-muted)" }} />
             <input
               type="text"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="Filter roster..."
-              className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+              className="w-full bg-transparent text-[11.5px] outline-none placeholder:text-[var(--text-muted)]"
               style={{ color: "var(--text-primary)" }}
             />
           </div>
@@ -326,12 +341,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Bottom Navigation Rail */}
       <div
-        className="space-y-0.5 border-t p-2.5"
+        className="space-y-0.5 border-t p-2"
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <button
           onClick={() => onSelectView("overview")}
-          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
+          className="btn-ghost flex h-[30px] w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium"
           style={{
             backgroundColor:
               activeView === "overview" ? "var(--bg-elevated)" : undefined,
@@ -341,14 +356,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : "var(--text-secondary)",
           }}
         >
-          <span className="flex items-center gap-2.5">
-            <Network className="h-4 w-4" />
+          <span className="flex items-center gap-2">
+            <Network className="h-3.5 w-3.5" />
             <span>Agents Overview</span>
           </span>
           {bots.some((b) => b.status !== "idle") && (
             <span
               title="Active agents"
-              className="flex items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[10px]"
+              className="tabular-nums flex items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[10px]"
               style={{
                 backgroundColor: "var(--bg-app)",
                 color: "var(--text-primary)",
@@ -362,7 +377,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => onSelectView("routines")}
-          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
+          className="btn-ghost flex h-[30px] w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium"
           style={{
             backgroundColor:
               activeView === "routines" ? "var(--bg-elevated)" : undefined,
@@ -372,15 +387,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : "var(--text-secondary)",
           }}
         >
-          <span className="flex items-center gap-2.5">
-            <Clock className="h-4 w-4" />
+          <span className="flex items-center gap-2">
+            <Clock className="h-3.5 w-3.5" />
             <span>Routines</span>
           </span>
         </button>
 
         <button
           onClick={() => onSelectView("providers")}
-          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
+          className="btn-ghost flex h-[30px] w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium"
           style={{
             backgroundColor:
               activeView === "providers" ? "var(--bg-elevated)" : undefined,
@@ -390,21 +405,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : "var(--text-secondary)",
           }}
         >
-          <span className="flex items-center gap-2.5">
-            <Cpu className="h-4 w-4" />
+          <span className="flex items-center gap-2">
+            <Cpu className="h-3.5 w-3.5" />
             <span>API Providers</span>
           </span>
           {!hasConfiguredProvider && (
             <span
               title="Add an API key or local model"
-              className="h-2 w-2 rounded-full bg-amber-400"
+              className="h-1.5 w-1.5 rounded-full bg-amber-400"
             />
           )}
         </button>
 
         <button
           onClick={() => onSelectView("plugins")}
-          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
+          className="btn-ghost flex h-[30px] w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium"
           style={{
             backgroundColor:
               activeView === "plugins" ? "var(--bg-elevated)" : undefined,
@@ -414,13 +429,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : "var(--text-secondary)",
           }}
         >
-          <span className="flex items-center gap-2.5">
-            <Plug className="h-4 w-4" />
+          <span className="flex items-center gap-2">
+            <Plug className="h-3.5 w-3.5" />
             <span>Plugins</span>
           </span>
           {enabledPluginsCount > 0 && (
             <span
-              className="rounded-full px-1.5 py-0.5 font-mono text-[10px]"
+              className="tabular-nums rounded-full px-1.5 py-0.5 font-mono text-[10px]"
               style={{
                 backgroundColor: "var(--bg-app)",
                 color: "var(--text-secondary)",
@@ -433,7 +448,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => onSelectView("settings")}
-          className="btn-ghost flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12.5px] font-medium"
+          className="btn-ghost flex h-[30px] w-full items-center justify-between rounded-lg px-2 text-[12px] font-medium"
           style={{
             backgroundColor:
               activeView === "settings" ? "var(--bg-elevated)" : undefined,
@@ -443,15 +458,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : "var(--text-secondary)",
           }}
         >
-          <span className="flex items-center gap-2.5">
-            <Settings className="h-4 w-4" />
+          <span className="flex items-center gap-2">
+            <Settings className="h-3.5 w-3.5" />
             <span>Settings</span>
           </span>
           {updateAvailable && (
             <span
               title="App update available on GitHub"
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: "var(--accent)" }}
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: "var(--signal)" }}
             />
           )}
         </button>

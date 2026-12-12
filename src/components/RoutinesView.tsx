@@ -4,6 +4,7 @@ import { Clock, Play, Plus, Trash2, Power, History } from "lucide-react";
 import type { Bot, Routine, RoutineRun } from "../types";
 import { BotAvatar } from "../lib/avatars";
 import { api } from "../lib/api";
+import { Toggle } from "./Toggle";
 
 interface RoutinesViewProps {
   bots: Bot[];
@@ -89,16 +90,23 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
   };
 
   return (
-    <div className="animate-fade-in flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
-      <div className="mx-auto max-w-4xl space-y-6">
+    <div className="animate-fade-in flex flex-1 flex-col overflow-hidden" style={{ backgroundColor: "var(--bg-app)" }}>
+      <div
+        className="flex shrink-0 items-center justify-between border-b px-8 py-4"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
         <div>
-          <h1 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
+          <h1 className="text-[17px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
             Scheduled Routines
           </h1>
-          <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+          <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
             Automate recurring bot tasks on intervals, daily times, or cron schedules while Michi Bot runs in the tray.
           </p>
         </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div className="mx-auto max-w-4xl space-y-6">
 
         {/* Create / Edit Routine Card */}
         <form
@@ -229,18 +237,18 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
           )}
 
           <div className="flex items-center justify-between">
-            <label className="flex cursor-pointer items-center gap-2" style={{ color: "var(--text-secondary)" }}>
-              <input
-                type="checkbox"
-                checked={enabled}
-                onChange={(e) => setEnabled(e.target.checked)}
-              />
+            <div
+              onClick={() => setEnabled((v) => !v)}
+              className="flex cursor-pointer items-center gap-2.5"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Toggle checked={enabled} onChange={setEnabled} size="sm" ariaLabel="Enabled immediately" />
               <span>Enabled immediately</span>
-            </label>
+            </div>
             <button
               type="submit"
               disabled={bots.length === 0}
-              className="btn-primary flex items-center gap-1.5 rounded-xl px-4 py-2 font-semibold"
+              className="btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{editingId ? "Update Routine" : "Create Routine"}</span>
@@ -394,6 +402,7 @@ export const RoutinesView: React.FC<RoutinesViewProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

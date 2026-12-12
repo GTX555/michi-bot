@@ -182,4 +182,23 @@ export const api = {
   startGoogleOauth: (pluginId: string, clientId: string, clientSecret: string) =>
     invoke<PluginConfig>("start_google_oauth", { pluginId, clientId, clientSecret }),
   importGhCliToken: () => invoke<string>("import_gh_cli_token"),
+
+  previewBrowserNavigate: (params: {
+    url: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => invoke<string>("preview_browser_navigate", params),
+  previewBrowserSetBounds: (params: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => invoke<void>("preview_browser_set_bounds", params),
+  previewBrowserHide: () => invoke<void>("preview_browser_hide"),
+  previewBrowserShow: () => invoke<void>("preview_browser_show"),
+  previewBrowserBack: () => invoke<void>("preview_browser_back"),
+  previewBrowserForward: () => invoke<void>("preview_browser_forward"),
+  previewBrowserReload: () => invoke<void>("preview_browser_reload"),
 };

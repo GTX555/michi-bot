@@ -145,26 +145,30 @@ export const ProvidersView: React.FC<ProvidersViewProps> = ({
   };
 
   return (
-    <div className="animate-fade-in flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
-      <div className="mx-auto max-w-4xl space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
-              API Providers & Local Models
-            </h1>
-            <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-              Keys stay in local SQLite storage on your Windows machine. Switch models anytime right from the chatbar.
-            </p>
-          </div>
-          <button
-            onClick={handleAddCustom}
-            className="btn-secondary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Custom Endpoint</span>
-          </button>
+    <div className="animate-fade-in flex flex-1 flex-col overflow-hidden" style={{ backgroundColor: "var(--bg-app)" }}>
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-4"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        <div>
+          <h1 className="text-[17px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
+            API Providers &amp; Local Models
+          </h1>
+          <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+            Keys stay in local SQLite storage on your Windows machine. Switch models anytime right from the chatbar.
+          </p>
         </div>
+        <button
+          onClick={handleAddCustom}
+          className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Add Custom Endpoint</span>
+        </button>
+      </div>
 
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div className="mx-auto max-w-4xl space-y-5">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {providers.map((p) => {
             const draft = getDraft(p);
@@ -357,7 +361,7 @@ export const ProvidersView: React.FC<ProvidersViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSave(draft)}
-                    className="btn-primary flex flex-1 items-center justify-center gap-1.5 rounded-xl py-1.5 font-semibold"
+                    className="btn-primary flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 font-semibold"
                   >
                     <Check className="h-3.5 w-3.5" />
                     <span>{savedId === p.id ? "Saved" : "Save"}</span>
@@ -366,7 +370,7 @@ export const ProvidersView: React.FC<ProvidersViewProps> = ({
                     type="button"
                     onClick={() => handleTest(p)}
                     disabled={testingId === p.id}
-                    className="btn-secondary flex items-center gap-1 rounded-xl px-3 py-1.5 font-medium"
+                    className="btn-secondary flex items-center gap-1 rounded-lg px-3 py-1.5 font-medium"
                   >
                     <Zap className="h-3.5 w-3.5" />
                     <span>{testingId === p.id ? "Testing..." : "Test"}</span>
@@ -375,6 +379,7 @@ export const ProvidersView: React.FC<ProvidersViewProps> = ({
               </div>
             );
           })}
+        </div>
         </div>
       </div>
     </div>

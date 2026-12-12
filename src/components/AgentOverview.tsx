@@ -85,68 +85,72 @@ export const AgentOverview: React.FC<AgentOverviewProps> = ({
   };
 
   return (
-    <div className="animate-fade-in flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
-      <div className="mx-auto max-w-5xl space-y-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Network className="h-5 w-5" style={{ color: "var(--text-primary)" }} />
-              <h1 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
-                Agent Swarm Overview
-              </h1>
-            </div>
-            <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-              Live status, goal progress, and bot-to-bot communication across your Michi Bot team.
-            </p>
-          </div>
-
+    <div className="animate-fade-in flex flex-1 flex-col overflow-hidden" style={{ backgroundColor: "var(--bg-app)" }}>
+      {/* Full-bleed Header */}
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-4"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        <div>
           <div className="flex items-center gap-2">
-            <div
-              className="flex items-center gap-3 rounded-xl border px-3 py-1.5 text-xs"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <span>
-                <strong style={{ color: "var(--text-primary)" }}>{bots.length}</strong>{" "}
-                <span style={{ color: "var(--text-muted)" }}>bots</span>
-              </span>
-              <span className="h-3 w-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
-              <span>
-                <strong style={{ color: "var(--text-primary)" }}>{activeCount}</strong>{" "}
-                <span style={{ color: "var(--text-muted)" }}>active</span>
-              </span>
-              <span className="h-3 w-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
-              <span>
-                <strong style={{ color: "var(--text-primary)" }}>{teamEvents.length}</strong>{" "}
-                <span style={{ color: "var(--text-muted)" }}>exchanges</span>
-              </span>
-            </div>
-
-            <button
-              onClick={onOpenNewBot}
-              className="btn-primary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>New Bot</span>
-            </button>
+            <Network className="h-4 w-4" style={{ color: "var(--text-secondary)" }} />
+            <h1 className="text-[17px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
+              Agents Overview
+            </h1>
           </div>
+          <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+            Live swarm topology, active goals, and bot-to-bot coordination.
+          </p>
         </div>
 
-        {/* Live Topology Canvas */}
-        <div
-          className="relative overflow-hidden rounded-2xl border p-4"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <div className="mb-2 flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
-            <span>Live Communication Topology</span>
-            <span>Click any bot node to open its workspace</span>
+        <div className="flex items-center gap-2.5">
+          <div
+            className="tabular-nums flex items-center gap-3 rounded-lg border px-3 py-1.5 text-[11.5px]"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <span>
+              <strong style={{ color: "var(--text-primary)" }}>{bots.length}</strong>{" "}
+              <span style={{ color: "var(--text-muted)" }}>bots</span>
+            </span>
+            <span className="h-3 w-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
+            <span>
+              <strong style={{ color: "var(--text-primary)" }}>{activeCount}</strong>{" "}
+              <span style={{ color: "var(--text-muted)" }}>active</span>
+            </span>
+            <span className="h-3 w-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
+            <span>
+              <strong style={{ color: "var(--text-primary)" }}>{teamEvents.length}</strong>{" "}
+              <span style={{ color: "var(--text-muted)" }}>events</span>
+            </span>
           </div>
+
+          <button
+            onClick={onOpenNewBot}
+            className="btn-primary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New Bot</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div className="mx-auto max-w-5xl space-y-6">
+          {/* Live Topology Canvas */}
+          <div
+            className="michi-dot-grid relative overflow-hidden rounded-xl border p-4"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <div className="mb-2 flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
+              <span className="font-medium uppercase tracking-wider text-[10px]">Topology</span>
+              <span>Select a node to inspect conversation</span>
+            </div>
 
           {bots.length === 0 ? (
             <div className="py-16 text-center text-xs" style={{ color: "var(--text-muted)" }}>
@@ -252,110 +256,112 @@ export const AgentOverview: React.FC<AgentOverviewProps> = ({
           )}
         </div>
 
-        {/* Live Inter-Agent Communication Feed */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-              Team Communication Log
-            </span>
-          </div>
-
-          {teamEvents.length === 0 ? (
-            <div
-              className="rounded-2xl border border-dashed p-8 text-center text-xs"
-              style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
-            >
-              No bot-to-bot interactions yet. Ask any bot to create a teammate or message another bot!
+          {/* Live Inter-Agent Communication Feed */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                Team Communication Log
+              </span>
             </div>
-          ) : (
-            <div className="space-y-2">
-              {teamEvents.slice(0, 30).map((ev) => {
-                const Icon =
-                  ev.eventType === "spawn"
-                    ? Sparkles
-                    : ev.eventType === "read"
-                    ? Eye
-                    : MessageSquare;
-                return (
-                  <div
-                    key={ev.id}
-                    className="flex items-start justify-between gap-3 rounded-xl border p-3 text-xs"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor:
-                        ev.status === "active"
-                          ? "var(--text-primary)"
-                          : "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <span
-                        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
-                        style={{
-                          backgroundColor: "var(--bg-app)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            onClick={() => onSelectBot(ev.fromBotId)}
-                            className="font-semibold hover:underline"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            {ev.fromBotName}
-                          </button>
-                          {ev.toBotName && (
-                            <>
-                              <ArrowRight className="h-3 w-3" style={{ color: "var(--text-muted)" }} />
-                              <button
-                                onClick={() => ev.toBotId && onSelectBot(ev.toBotId)}
-                                className="font-semibold hover:underline"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                {ev.toBotName}
-                              </button>
-                            </>
-                          )}
-                          <span
-                            className="rounded-full border px-1.5 py-0.5 font-mono text-[10px]"
-                            style={{
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--text-muted)",
-                            }}
-                          >
-                            {ev.eventType}
-                          </span>
+
+            {teamEvents.length === 0 ? (
+              <div
+                className="rounded-xl border border-dashed p-8 text-center text-xs"
+                style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
+              >
+                No bot-to-bot interactions yet. Ask any bot to create a teammate or message another bot.
+              </div>
+            ) : (
+              <div
+                className="divide-y overflow-hidden rounded-xl border"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                {teamEvents.slice(0, 30).map((ev) => {
+                  const Icon =
+                    ev.eventType === "spawn"
+                      ? Sparkles
+                      : ev.eventType === "read"
+                      ? Eye
+                      : MessageSquare;
+                  return (
+                    <div
+                      key={ev.id}
+                      className="flex items-start justify-between gap-3 px-4 py-3 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <span
+                          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-app)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              onClick={() => onSelectBot(ev.fromBotId)}
+                              className="font-semibold hover:underline"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {ev.fromBotName}
+                            </button>
+                            {ev.toBotName && (
+                              <>
+                                <ArrowRight className="h-3 w-3" style={{ color: "var(--text-muted)" }} />
+                                <button
+                                  onClick={() => ev.toBotId && onSelectBot(ev.toBotId)}
+                                  className="font-semibold hover:underline"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  {ev.toBotName}
+                                </button>
+                              </>
+                            )}
+                            <span
+                              className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
+                              style={{
+                                backgroundColor: "var(--bg-app)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-muted)",
+                              }}
+                            >
+                              {ev.eventType}
+                            </span>
+                          </div>
+                          <p className="mt-1 break-words" style={{ color: "var(--text-secondary)" }}>
+                            {ev.summary}
+                          </p>
                         </div>
-                        <p className="mt-1 break-words" style={{ color: "var(--text-secondary)" }}>
-                          {ev.summary}
-                        </p>
+                      </div>
+
+                      <div className="tabular-nums flex shrink-0 flex-col items-end gap-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                        <span className="inline-flex items-center gap-1">
+                          {ev.status === "completed" ? (
+                            <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                          ) : ev.status === "error" ? (
+                            <AlertCircle className="h-3 w-3 text-rose-400" />
+                          ) : (
+                            <Clock className="h-3 w-3 animate-spin" />
+                          )}
+                          <span>{ev.status}</span>
+                        </span>
+                        {ev.durationMs > 0 && (
+                          <span className="font-mono">{(ev.durationMs / 1000).toFixed(1)}s</span>
+                        )}
                       </div>
                     </div>
-
-                    <div className="flex shrink-0 flex-col items-end gap-1 text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                      <span className="inline-flex items-center gap-1">
-                        {ev.status === "completed" ? (
-                          <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                        ) : ev.status === "error" ? (
-                          <AlertCircle className="h-3 w-3 text-rose-400" />
-                        ) : (
-                          <Clock className="h-3 w-3 animate-spin" />
-                        )}
-                        <span>{ev.status}</span>
-                      </span>
-                      {ev.durationMs > 0 && (
-                        <span className="font-mono">{(ev.durationMs / 1000).toFixed(1)}s</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

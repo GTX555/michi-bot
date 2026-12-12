@@ -186,20 +186,20 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
     >
       {/* Header */}
       <div
-        className="flex h-[54px] shrink-0 items-center justify-between border-b px-3.5"
+        className="flex h-[48px] shrink-0 items-center justify-between border-b px-3.5"
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <div className="flex items-center gap-2">
-          <Terminal className="h-4 w-4" style={{ color: "var(--text-secondary)" }} />
-          <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-primary)" }}>
+          <Terminal className="h-3.5 w-3.5" style={{ color: "var(--text-secondary)" }} />
+          <span className="text-[11.5px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-primary)" }}>
             {bot.name}&apos;s Computer
           </span>
         </div>
         <button
           onClick={onClose}
-          className="btn-ghost flex h-7 w-7 items-center justify-center rounded-lg"
+          className="btn-ghost flex h-7 w-7 items-center justify-center rounded-md"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
 

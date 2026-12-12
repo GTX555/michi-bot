@@ -90,10 +90,20 @@ export function App() {
   const [customCommands, setCustomCommands] = useState<CustomCommand[]>([]);
   const [plugins, setPlugins] = useState<PluginConfig[]>([]);
   const [showSlashCommands, setShowSlashCommands] = useState(false);
+  const [agyPopoverOpen, setAgyPopoverOpen] = useState(false);
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
   const [inspectorInitialTab, setInspectorInitialTab] = useState<
     "files" | "goals" | "activity" | "memory" | undefined
   >(undefined);
+
+  const hasOverlayOpen =
+    showNewBot || showPalette || showSlashCommands || agyPopoverOpen;
+
+  useEffect(() => {
+    if (rightPanel !== "preview" || activeView !== "chat" || !activeBotId) {
+      api.previewBrowserHide().catch(() => {});
+    }
+  }, [rightPanel, activeView, activeBotId]);
 
   const refreshAgyUsage = useCallback(() => {
     api
@@ -689,30 +699,36 @@ export function App() {
               src={MICHI_LOGO}
               alt="Michi Bot"
               draggable={false}
-              className="h-20 w-20 rounded-2xl border object-cover shadow-lg"
-              style={{ borderColor: "var(--border-strong)" }}
+              className="h-16 w-16 rounded-xl border object-cover"
+              style={{
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-sm)",
+              }}
             />
             <h1
-              className="mt-5 text-xl font-semibold tracking-tight"
+              className="mt-5 text-[18px] font-semibold tracking-[-0.02em]"
               style={{ color: "var(--text-primary)" }}
             >
               Michi Bot
             </h1>
-            <p className="mt-1.5 max-w-sm text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-              Create your own AI bot with a dedicated workspace, custom instructions, and any LLM API.
+            <p
+              className="mt-1.5 max-w-sm text-[12px] leading-relaxed"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              Create a dedicated AI bot with its own workspace, instructions, tools, and model routing.
             </p>
-            <div className="mt-6 flex items-center gap-2.5">
+            <div className="mt-6 flex items-center gap-2">
               <button
                 onClick={() => setShowNewBot(true)}
-                className="btn-primary flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
+                className="btn-primary flex items-center gap-2 rounded-lg px-4 py-2 text-[12px] font-semibold"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" />
                 <span>Create Bot</span>
               </button>
               {!hasConfiguredProvider && (
                 <button
                   onClick={() => setActiveView("providers")}
-                  className="btn-secondary flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium"
+                  className="btn-secondary flex items-center gap-2 rounded-lg px-4 py-2 text-[12px] font-medium"
                 >
                   <Cpu className="h-3.5 w-3.5" />
                   <span>API Providers</span>
@@ -785,6 +801,7 @@ export function App() {
               <PreviewPane
                 bot={activeBot}
                 target={previewTarget}
+                hiddenByOverlay={hasOverlayOpen || activeView !== "chat"}
                 onChangeTarget={setPreviewTarget}
                 onClose={() => setRightPanel("none")}
               />
@@ -876,6 +893,7 @@ export function App() {
         agyStatus={agyStatus}
         agyUsage={agyUsage}
         onRefreshAgyUsage={refreshAgyUsage}
+        onPopoverOpenChange={setAgyPopoverOpen}
       />
 
       {showNewBot && (

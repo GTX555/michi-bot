@@ -1,6 +1,6 @@
 [package]
 name = "michi-bot"
-version = "0.5.0"
+version = "0.6.0"
 description = "Lightweight Grok Bot-inspired Windows AI teammate workspace supporting any LLM API"
 authors = ["Luis Hauser"]
 license = "MIT"
@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico", "unstable"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }

@@ -225,39 +225,44 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
   const enabledCount = plugins.filter((p) => p.enabled).length;
 
   return (
-    <div className="animate-fade-in flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
-      <div className="mx-auto max-w-5xl space-y-5 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Plug className="h-5 w-5" style={{ color: "var(--text-primary)" }} />
-              <h1 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
-                Plugins &amp; Integrations
-              </h1>
-              <span
-                className="rounded-full border px-2 py-0.5 font-mono text-[10.5px]"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {enabledCount} enabled
-              </span>
-            </div>
-            <p className="mt-1" style={{ color: "var(--text-secondary)" }}>
-              Connect Google Gmail, Calendar, GitHub, Notion, Slack, Discord, Linear, Web Search, or custom HTTP APIs directly to your bots.
-            </p>
+    <div className="animate-fade-in flex flex-1 flex-col overflow-hidden" style={{ backgroundColor: "var(--bg-app)" }}>
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-4"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        <div>
+          <div className="flex items-center gap-2">
+            <Plug className="h-4 w-4" style={{ color: "var(--text-secondary)" }} />
+            <h1 className="text-[17px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
+              Plugins &amp; Integrations
+            </h1>
+            <span
+              className="tabular-nums rounded-full border px-2 py-0.5 font-mono text-[10px]"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {enabledCount} enabled
+            </span>
           </div>
-
-          <button
-            onClick={() => setShowAddCustom((v) => !v)}
-            className="btn-secondary flex items-center gap-1.5 rounded-xl px-3.5 py-2 font-medium"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Custom Endpoint</span>
-          </button>
+          <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+            Connect Google Gmail, Calendar, GitHub, Notion, Slack, Discord, Linear, Web Search, or custom HTTP APIs.
+          </p>
         </div>
+
+        <button
+          onClick={() => setShowAddCustom((v) => !v)}
+          className="btn-secondary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Add Custom Endpoint</span>
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div className="mx-auto max-w-5xl space-y-5 text-xs">
 
         {showAddCustom && (
           <form
@@ -751,6 +756,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
               </div>
             );
           })}
+        </div>
         </div>
       </div>
     </div>

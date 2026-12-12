@@ -27,6 +27,7 @@ import {
   AlertCircle,
   Upload,
   Globe,
+  ArrowUpRight,
   Slash,
   Code2,
   FileCode2,
@@ -376,36 +377,54 @@ const HarnessProgressDrawer: React.FC<{
 
   return (
     <div
-      className="overflow-hidden rounded-xl border"
-      style={{
-        backgroundColor: "var(--bg-app)",
-        borderColor: isLive ? "var(--border-strong)" : "var(--border-subtle)",
-      }}
+      className={isLive ? "rounded-xl border" : "py-0.5"}
+      style={
+        isLive
+          ? {
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }
+          : undefined
+      }
     >
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="btn-ghost flex w-full items-center justify-between px-3 py-1.5 text-left text-[11.5px]"
+        className={`flex w-full items-center justify-between text-left transition-colors ${
+          isLive
+            ? "px-3.5 py-2 text-[11.5px] hover:bg-[var(--bg-hover)]"
+            : "inline-flex w-auto gap-1.5 rounded-md px-1.5 py-1 text-[11.5px] hover:bg-[var(--bg-hover)]"
+        }`}
       >
         <span className="flex min-w-0 items-center gap-2">
           {isLive ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: "var(--text-primary)" }} />
+            <span
+              className="h-2 w-2 shrink-0 animate-pulse rounded-full"
+              style={{ backgroundColor: "var(--signal)" }}
+            />
           ) : (
-            <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+            <Sparkles className="h-3 w-3 shrink-0" style={{ color: "var(--text-muted)" }} />
           )}
-          <span className="truncate font-medium" style={{ color: isLive ? "var(--text-primary)" : "var(--text-secondary)" }}>
+          <span
+            className="truncate font-medium"
+            style={{ color: isLive ? "var(--text-primary)" : "var(--text-muted)" }}
+          >
             {summaryText}
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+        <span className="tabular-nums flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
           {isLive && elapsedSec > 0 && <span>{elapsedSec}s</span>}
-          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         </span>
       </button>
 
       {expanded && (
         <div
-          className="animate-fade-in space-y-2 border-t px-3 py-2.5 text-xs"
+          className={`animate-fade-in space-y-2 text-xs ${
+            isLive
+              ? "border-t px-3.5 py-2.5"
+              : "mt-1.5 ml-2 border-l pl-3.5 py-1"
+          }`}
           style={{ borderColor: "var(--border-subtle)" }}
         >
           {traces.length > 0 && (
@@ -413,7 +432,11 @@ const HarnessProgressDrawer: React.FC<{
               {traces.map((t) => {
                 const showRaw = showRawTraceId === t.id;
                 return (
-                  <div key={t.id} className="rounded-lg border px-2.5 py-1.5" style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
+                  <div
+                    key={t.id}
+                    className="rounded-lg border px-2.5 py-1.5 transition-colors hover:border-[var(--border-strong)]"
+                    style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-subtle)" }}
+                  >
                     <button
                       type="button"
                       onClick={() => setShowRawTraceId(showRaw ? null : t.id)}
@@ -421,7 +444,7 @@ const HarnessProgressDrawer: React.FC<{
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         {t.status === "running" ? (
-                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" style={{ color: "var(--signal)" }} />
                         ) : t.status === "error" || t.status === "rejected" ? (
                           <AlertCircle className="h-3 w-3 shrink-0 text-amber-400" />
                         ) : (
@@ -431,7 +454,7 @@ const HarnessProgressDrawer: React.FC<{
                           {friendlyToolLabel(t)}
                         </span>
                       </span>
-                      <span className="shrink-0 font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                      <span className="tabular-nums shrink-0 font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
                         {t.durationMs > 0 ? `${t.durationMs}ms` : t.status}
                       </span>
                     </button>
@@ -463,7 +486,7 @@ const HarnessProgressDrawer: React.FC<{
                   key={idx}
                   className="rounded-lg border px-2.5 py-1.5 text-[11px] whitespace-pre-wrap"
                   style={{
-                    backgroundColor: "var(--bg-surface)",
+                    backgroundColor: "var(--bg-app)",
                     borderColor: "var(--border-subtle)",
                     color: "var(--text-secondary)",
                   }}
@@ -478,14 +501,14 @@ const HarnessProgressDrawer: React.FC<{
             <div
               className="max-h-48 overflow-auto rounded-lg border p-2.5 text-[11px] whitespace-pre-wrap"
               style={{
-                backgroundColor: "var(--bg-surface)",
+                backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-secondary)",
               }}
             >
               <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
                 <Brain className="h-3 w-3" />
-                <span>Reasoning &amp; Working Notes</span>
+                <span>Reasoning</span>
               </div>
               {reasoning}
             </div>
@@ -520,108 +543,117 @@ const AssistantResultCard: React.FC<{
   const totalTok = (msg.inputTokens || 0) + (msg.outputTokens || 0);
 
   return (
-    <div className="animate-message space-y-2">
-      {/* Auto-collapsed Harness Progress Pill (Reasoning + Tool Actions) */}
+    <div className="group animate-message space-y-2">
+      {/* Quiet 1-line Identity Strip */}
+      <div className="flex items-center justify-between gap-2 px-0.5 text-[11px]">
+        <div className="flex min-w-0 items-center gap-2">
+          <BotAvatar shape={bot.avatarShape} size="xs" />
+          <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+            {bot.name}
+          </span>
+          {msg.modelUsed && (
+            <span
+              className="inline-flex items-center gap-1 font-mono text-[10.5px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <ModelLogo model={msg.modelUsed} providerKind={msg.providerUsed} size={11} />
+              <span className="max-w-[180px] truncate">{msg.modelUsed}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2.5">
+          {totalTok > 0 && (
+            <span className="tabular-nums hidden font-mono text-[10.5px] sm:inline" style={{ color: "var(--text-muted)" }}>
+              {msg.tokensPerSec && msg.tokensPerSec > 0 ? `${msg.tokensPerSec.toFixed(1)} tok/s · ` : ""}
+              {totalTok.toLocaleString()} tok
+              {msg.costUsd && msg.costUsd > 0 ? ` · $${msg.costUsd.toFixed(4)}` : ""}
+            </span>
+          )}
+          <button
+            onClick={handleCopy}
+            title="Copy response"
+            className="btn-ghost flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] opacity-60 group-hover:opacity-100"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-400" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Auto-collapsed Harness Progress Disclosure */}
       <HarnessProgressDrawer
         reasoning={msg.reasoning}
         traces={traces}
         isLive={false}
       />
 
-      {/* Crisp Elevated Final Answer Card */}
+      {/* Editorial Final Answer Surface */}
       <div
-        className="group overflow-hidden rounded-2xl border shadow-sm transition-colors hover:border-[var(--border-strong)]"
+        className="overflow-hidden rounded-xl border px-5 py-4"
         style={{
           backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-strong)",
+          borderColor: "var(--border-subtle)",
         }}
       >
-        <div
-          className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <BotAvatar shape={bot.avatarShape} size="xs" />
-            <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
-              {bot.name}
-            </span>
-            {msg.modelUsed && (
-              <span
-                className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px]"
-                style={{
-                  backgroundColor: "var(--bg-app)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <ModelLogo model={msg.modelUsed} providerKind={msg.providerUsed} size={10} />
-                <span className="max-w-[160px] truncate">{msg.modelUsed}</span>
-              </span>
-            )}
-          </div>
+        <MarkdownMessage
+          content={msg.content}
+          knownFiles={knownFiles}
+          onOpenUrl={onOpenUrl}
+          onOpenFile={onOpenFile}
+        />
 
-          <div className="flex shrink-0 items-center gap-2.5">
-            {totalTok > 0 && (
-              <span className="hidden font-mono text-[10px] sm:inline" style={{ color: "var(--text-muted)" }}>
-                {msg.tokensPerSec && msg.tokensPerSec > 0 ? `${msg.tokensPerSec.toFixed(1)} tok/s · ` : ""}
-                {totalTok.toLocaleString()} tok
-                {msg.costUsd && msg.costUsd > 0 ? ` · $${msg.costUsd.toFixed(4)}` : ""}
-              </span>
-            )}
-            <button
-              onClick={handleCopy}
-              title="Copy response"
-              className="btn-ghost flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px]"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-3 w-3 text-emerald-400" />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3" />
-                  <span>Copy</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        <div className="px-4 py-3.5">
-          <MarkdownMessage
-            content={msg.content}
-            knownFiles={knownFiles}
-            onOpenUrl={onOpenUrl}
-            onOpenFile={onOpenFile}
-          />
-        </div>
-
-        {/* Clickable Produced File Artifacts Bar -> opens Right Sidebar Preview */}
+        {/* Clickable Produced File Artifacts */}
         {files.length > 0 && (
           <div
-            className="flex flex-wrap items-center gap-1.5 border-t px-4 py-2"
-            style={{
-              backgroundColor: "var(--bg-app)",
-              borderColor: "var(--border-subtle)",
-            }}
+            className="mt-4 grid grid-cols-1 gap-1.5 border-t pt-3 sm:grid-cols-2"
+            style={{ borderColor: "var(--border-subtle)" }}
           >
-            <span className="mr-1 text-[10.5px] font-medium uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-              Files:
-            </span>
             {files.map((f) => (
               <button
                 key={f.relativePath}
                 type="button"
                 onClick={() => onOpenFile(f.relativePath)}
                 title={`Preview ${f.relativePath} in right sidebar`}
-                className="btn-secondary flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px]"
+                className="card-interactive group/file flex items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-left"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-subtle)",
+                }}
               >
-                <FileKindIcon kind={f.kind} />
-                <span className="max-w-[180px] truncate font-mono">{f.relativePath}</span>
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <FileKindIcon kind={f.kind} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate font-mono text-[11.5px] font-medium" style={{ color: "var(--text-primary)" }}>
+                      {f.name}
+                    </span>
+                    <span className="block truncate font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                      {f.relativePath}
+                    </span>
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-[10.5px] opacity-60 transition-opacity group-hover/file:opacity-100" style={{ color: "var(--text-secondary)" }}>
+                  <span>Preview</span>
+                  <ArrowUpRight className="h-3 w-3" />
+                </span>
               </button>
             ))}
           </div>
@@ -961,90 +993,88 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       )}
 
-      {/* Clean Top Bot Header */}
+      {/* 48px Header with Cohesive Segmented Control */}
       <div
-        className="flex h-[54px] shrink-0 items-center justify-between border-b px-4"
+        className="flex h-[48px] shrink-0 items-center justify-between border-b px-5"
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <button
           onClick={() =>
             onToggleRightPanel(rightPanel === "details" ? "none" : "details")
           }
-          className="btn-ghost flex min-w-0 items-center gap-2.5 rounded-xl px-2 py-1 text-left"
+          className="btn-ghost flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1 text-left"
         >
-          <BotAvatar shape={bot.avatarShape} size="sm" status={bot.status} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-                {bot.name}
-              </span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
-            </div>
-            <div className="truncate text-[11px]" style={{ color: "var(--text-muted)" }}>
+          <BotAvatar shape={bot.avatarShape} size="xs" status={bot.status} />
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-[13.5px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
+              {bot.name}
+            </span>
+            <span className="hidden truncate text-[11.5px] sm:inline" style={{ color: "var(--text-muted)" }}>
               {bot.role}
-            </div>
+            </span>
+            <ChevronDown className="h-3 w-3 shrink-0 self-center" style={{ color: "var(--text-muted)" }} />
           </div>
         </button>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-1.5">
+        {/* Right Segmented Panel Controls */}
+        <div className="flex items-center gap-2">
           {messages.length > 0 && (
             <button
               onClick={onClearChat}
               title="Clear conversation"
-              className="btn-ghost flex h-8 w-8 items-center justify-center rounded-lg"
+              className="btn-ghost flex h-7 w-7 items-center justify-center rounded-md"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}
 
-          <button
-            onClick={() =>
-              onToggleRightPanel(rightPanel === "preview" ? "none" : "preview")
-            }
-            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${
-              rightPanel === "preview" ? "btn-secondary" : "btn-ghost"
-            }`}
+          <div
+            className="flex items-center rounded-lg border p-0.5 text-[11.5px] font-medium"
             style={{
-              borderColor:
-                rightPanel === "preview" ? "var(--border-strong)" : "var(--border-subtle)",
+              backgroundColor: "var(--bg-sidebar)",
+              borderColor: "var(--border-subtle)",
             }}
           >
-            <Globe className="h-3.5 w-3.5" />
-            <span>Preview</span>
-          </button>
-
-          <button
-            onClick={() =>
-              onToggleRightPanel(rightPanel === "computer" ? "none" : "computer")
-            }
-            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${
-              rightPanel === "computer" ? "btn-secondary" : "btn-ghost"
-            }`}
-            style={{
-              borderColor:
-                rightPanel === "computer" ? "var(--border-strong)" : "var(--border-subtle)",
-            }}
-          >
-            <Terminal className="h-3.5 w-3.5" />
-            <span>Computer</span>
-          </button>
-
-          <button
-            onClick={() =>
-              onToggleRightPanel(rightPanel === "details" ? "none" : "details")
-            }
-            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${
-              rightPanel === "details" ? "btn-secondary" : "btn-ghost"
-            }`}
-            style={{
-              borderColor:
-                rightPanel === "details" ? "var(--border-strong)" : "var(--border-subtle)",
-            }}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Details</span>
-          </button>
+            <button
+              onClick={() =>
+                onToggleRightPanel(rightPanel === "preview" ? "none" : "preview")
+              }
+              className="flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors"
+              style={{
+                backgroundColor: rightPanel === "preview" ? "var(--bg-elevated)" : "transparent",
+                color: rightPanel === "preview" ? "var(--text-primary)" : "var(--text-muted)",
+              }}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>Preview</span>
+            </button>
+            <button
+              onClick={() =>
+                onToggleRightPanel(rightPanel === "computer" ? "none" : "computer")
+              }
+              className="flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors"
+              style={{
+                backgroundColor: rightPanel === "computer" ? "var(--bg-elevated)" : "transparent",
+                color: rightPanel === "computer" ? "var(--text-primary)" : "var(--text-muted)",
+              }}
+            >
+              <Terminal className="h-3.5 w-3.5" />
+              <span>Computer</span>
+            </button>
+            <button
+              onClick={() =>
+                onToggleRightPanel(rightPanel === "details" ? "none" : "details")
+              }
+              className="flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors"
+              style={{
+                backgroundColor: rightPanel === "details" ? "var(--bg-elevated)" : "transparent",
+                color: rightPanel === "details" ? "var(--text-primary)" : "var(--text-muted)",
+              }}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Details</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1077,9 +1107,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       )}
 
-      {/* Message Stream */}
-      <div className="flex-1 overflow-y-auto px-4 py-6">
-        <div className="mx-auto max-w-3xl space-y-6">
+      {/* Editorial Message Stream */}
+      <div className="flex-1 overflow-y-auto px-5 py-7">
+        <div className="mx-auto max-w-[760px] space-y-6">
           {messages.length === 0 && !liveStream && (
             <div className="animate-pop-in flex flex-col items-center justify-center py-16 text-center">
               <BotAvatar shape={bot.avatarShape} size="xl" status={bot.status} />
@@ -1203,47 +1233,34 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               />
 
               {liveStream.content.trim().length > 0 && (
-                <div
-                  className="overflow-hidden rounded-2xl border"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-strong)",
-                  }}
-                >
-                  <div
-                    className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between px-0.5 text-[11px]">
                     <div className="flex items-center gap-2">
                       <BotAvatar shape={bot.avatarShape} size="xs" status={bot.status} />
                       <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
                         {bot.name}
                       </span>
-                      <span
-                        className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px]"
-                        style={{
-                          backgroundColor: "var(--bg-app)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
+                      <span className="inline-flex items-center gap-1 font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
                         <ModelLogo
                           model={resolvedModelInfo.modelId}
                           providerKind={resolvedModelInfo.providerKind}
-                          size={10}
+                          size={11}
                         />
                         <span>{resolvedModelInfo.modelName}</span>
                       </span>
                     </div>
                     <span className="font-mono text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                      writing answer...
+                      writing...
                     </span>
                   </div>
 
-                  <div className="px-4 py-3.5">
+                  <div
+                    className="overflow-hidden rounded-xl border px-5 py-4"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-strong)",
+                    }}
+                  >
                     <MarkdownMessage
                       content={liveStream.content}
                       onOpenUrl={onOpenPreviewUrl}
@@ -1314,9 +1331,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         const doneCount = todos.filter((t) => t.status === "done").length;
         const activeGoal = todos.find((t) => t.status === "in_progress");
         return (
-          <div className="shrink-0 px-4 pb-1.5">
+          <div className="shrink-0 px-5 pb-1.5">
             <div
-              className="animate-slide-up mx-auto max-w-3xl overflow-hidden rounded-xl border text-xs"
+              className="animate-slide-up mx-auto max-w-[760px] overflow-hidden rounded-xl border text-xs"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
@@ -1414,12 +1431,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       />
 
       {/* Chatbar Composer with Attachments & Model Selector */}
-      <div className="shrink-0 px-4 pb-3 pt-1">
+      <div className="shrink-0 px-5 pb-3.5 pt-1">
         <div
-          className="relative mx-auto max-w-3xl rounded-2xl border p-2 transition-colors focus-within:border-[var(--border-strong)]"
+          className="relative mx-auto max-w-[760px] rounded-xl border p-2.5 transition-colors focus-within:border-[var(--border-strong)]"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
+            boxShadow: "var(--shadow-composer)",
           }}
         >
           {/* Custom "/" Slash Commands Popover */}

@@ -11,6 +11,7 @@ interface TelemetryBarProps {
   agyStatus: AgyCliStatus | null;
   agyUsage: AgyUsageReport | null;
   onRefreshAgyUsage: () => void;
+  onPopoverOpenChange?: (open: boolean) => void;
 }
 
 function formatCompact(n: number): string {
@@ -33,10 +34,15 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
   agyStatus,
   agyUsage,
   onRefreshAgyUsage,
+  onPopoverOpenChange,
 }) => {
   const [showAgyPopover, setShowAgyPopover] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    onPopoverOpenChange?.(showAgyPopover);
+  }, [showAgyPopover, onPopoverOpenChange]);
 
   useEffect(() => {
     if (!showAgyPopover) return;
@@ -81,7 +87,7 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
 
   return (
     <footer
-      className="relative flex h-[28px] shrink-0 select-none items-center justify-between border-t px-3 text-[11px]"
+      className="tabular-nums relative flex h-[26px] shrink-0 select-none items-center justify-between border-t px-3 text-[11px]"
       style={{
         backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-subtle)",
@@ -89,7 +95,7 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
       }}
     >
       {/* Left: Context & Tokens/s */}
-      <div className="flex items-center gap-4 min-w-0">
+      <div className="flex min-w-0 items-center gap-3">
         <div
           className="flex items-center gap-2"
           title={
@@ -99,11 +105,11 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
           }
         >
           <Layers className="h-3 w-3 shrink-0" style={{ color: "var(--text-muted)" }} />
-          <span className="font-mono">
+          <span className="font-mono text-[10.5px]">
             Ctx {formatCompact(ctxTokens)} / {formatCompact(ctxWindow)}
           </span>
           <div
-            className="hidden h-1.5 w-14 overflow-hidden rounded-full sm:block"
+            className="hidden h-1 w-14 overflow-hidden rounded-full sm:block"
             style={{ backgroundColor: "var(--bg-elevated)" }}
           >
             <div
@@ -116,25 +122,27 @@ export const TelemetryBar: React.FC<TelemetryBarProps> = ({
           </div>
         </div>
 
+        <span className="h-3 w-[1px]" style={{ backgroundColor: "var(--border-subtle)" }} />
+
         <div className="flex items-center gap-1.5" title="Generation speed (tokens per second)">
           <Gauge
             className={`h-3 w-3 shrink-0 ${isStreaming ? "animate-pulse" : ""}`}
-            style={{ color: isStreaming ? "var(--text-primary)" : "var(--text-muted)" }}
+            style={{ color: isStreaming ? "var(--signal)" : "var(--text-muted)" }}
           />
-          <span className="font-mono">
+          <span className="font-mono text-[10.5px]">
             {tps > 0 ? `${tps.toFixed(1)} tok/s` : "— tok/s"}
           </span>
         </div>
       </div>
 
       {/* Right: Session API Cost + AGY Quota Usage */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5">
         <div
-          className="flex items-center gap-1 font-mono"
+          className="flex items-center gap-1 font-mono text-[10.5px]"
           title={`Estimated API spend this session: ${sessionMetrics.totalInputTokens.toLocaleString()} in / ${sessionMetrics.totalOutputTokens.toLocaleString()} out across ${sessionMetrics.apiRequests} API call(s)`}
         >
           <DollarSign className="h-3 w-3" style={{ color: "var(--text-muted)" }} />
-          <span>Session {formatUsd(sessionMetrics.totalApiCostUsd)}</span>
+          <span>{formatUsd(sessionMetrics.totalApiCostUsd)}</span>
           <span className="hidden text-[10px] sm:inline" style={{ color: "var(--text-muted)" }}>
             ({formatCompact(sessionMetrics.totalInputTokens + sessionMetrics.totalOutputTokens)} tok)
           </span>

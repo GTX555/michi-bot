@@ -8,7 +8,9 @@ import {
   type SidebarSection,
 } from "../types";
 import { BotAvatar, DEFAULT_ACCENT, MICHI_VARIANTS } from "../lib/avatars";
+import { groupAgyModels } from "../lib/modelGroups";
 import { api } from "../lib/api";
+import { Toggle } from "./Toggle";
 
 interface BotDetailsDrawerProps {
   bot: Bot;
@@ -137,17 +139,17 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
       }}
     >
       <div
-        className="flex h-[54px] shrink-0 items-center justify-between border-b px-4"
+        className="flex h-[48px] shrink-0 items-center justify-between border-b px-4"
         style={{ borderColor: "var(--border-subtle)" }}
       >
-        <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-primary)" }}>
+        <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
           Bot Details
         </span>
         <button
           onClick={onClose}
-          className="btn-ghost flex h-7 w-7 items-center justify-center rounded-lg"
+          className="btn-ghost flex h-7 w-7 items-center justify-center rounded-md"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
@@ -245,20 +247,21 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
           </div>
 
           <div className="flex items-end">
-            <label
-              className="flex w-full cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1.5 transition-colors hover:border-[var(--border-strong)]"
+            <div
+              className="flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 transition-colors hover:border-[var(--border-strong)]"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-subtle)",
               }}
             >
               <span style={{ color: "var(--text-primary)" }}>Pin to Top</span>
-              <input
-                type="checkbox"
+              <Toggle
                 checked={isPinned}
-                onChange={(e) => setIsPinned(e.target.checked)}
+                onChange={setIsPinned}
+                size="sm"
+                ariaLabel="Pin to Top"
               />
-            </label>
+            </div>
           </div>
         </div>
 
@@ -330,9 +333,9 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
               />
               <datalist id="bot-model-suggestions">
                 {providerId === "agy-cli"
-                  ? (agyStatus?.models || []).map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
+                  ? groupAgyModels(agyStatus?.models || []).map((g) => (
+                      <option key={g.familyId} value={g.defaultModelId}>
+                        {g.label}
                       </option>
                     ))
                   : (selectedProvider?.models || []).map((m) => (
@@ -342,11 +345,11 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2 pt-1">
+          <div className="grid grid-cols-2 gap-3 pt-1">
             <div>
-              <label className="mb-1 flex justify-between" style={{ color: "var(--text-secondary)" }}>
+              <label className="mb-1.5 flex justify-between" style={{ color: "var(--text-secondary)" }}>
                 <span>Temp</span>
-                <span className="font-mono">{temperature.toFixed(1)}</span>
+                <span className="font-mono tabular-nums">{temperature.toFixed(1)}</span>
               </label>
               <input
                 type="range"
@@ -355,13 +358,13 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
                 step={0.1}
                 value={temperature}
                 onChange={(e) => setTemperature(parseFloat(e.target.value))}
-                className="w-full"
+                className="michi-slider w-full"
               />
             </div>
             <div>
-              <label className="mb-1 flex justify-between" style={{ color: "var(--text-secondary)" }}>
+              <label className="mb-1.5 flex justify-between" style={{ color: "var(--text-secondary)" }}>
                 <span>Max Steps</span>
-                <span className="font-mono">{maxSteps}</span>
+                <span className="font-mono tabular-nums">{maxSteps}</span>
               </label>
               <input
                 type="range"
@@ -370,7 +373,7 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
                 step={1}
                 value={maxSteps}
                 onChange={(e) => setMaxSteps(parseInt(e.target.value, 10))}
-                className="w-full"
+                className="michi-slider w-full"
               />
             </div>
           </div>
@@ -456,9 +459,9 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
             {ALL_TOOLS.map((t) => {
               const checked = enabledTools.includes(t.id);
               return (
-                <label
+                <div
                   key={t.id}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
+                  className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     backgroundColor: "var(--bg-app)",
                     borderColor: checked
@@ -466,13 +469,14 @@ export const BotDetailsDrawer: React.FC<BotDetailsDrawerProps> = ({
                       : "var(--border-subtle)",
                   }}
                 >
-                  <input
-                    type="checkbox"
+                  <span style={{ color: "var(--text-primary)" }}>{t.label}</span>
+                  <Toggle
                     checked={checked}
                     onChange={() => toggleTool(t.id)}
+                    size="sm"
+                    ariaLabel={t.label}
                   />
-                  <span style={{ color: "var(--text-primary)" }}>{t.label}</span>
-                </label>
+                </div>
               );
             })}
           </div>

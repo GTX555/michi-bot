@@ -21,6 +21,7 @@ import type {
   UpdateProgress,
 } from "../types";
 import { api } from "../lib/api";
+import { Toggle } from "./Toggle";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -106,31 +107,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="animate-fade-in flex-1 overflow-y-auto p-6" style={{ backgroundColor: "var(--bg-app)" }}>
-      <div className="mx-auto max-w-2xl space-y-6 text-xs">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
-              Settings
-            </h1>
-            <p className="mt-1" style={{ color: "var(--text-secondary)" }}>
-              Manage GitHub updates, appearance, Windows tray behavior, and model defaults.
-            </p>
-          </div>
-          {savedNotice && (
-            <span
-              className="animate-pop-in flex items-center gap-1 rounded-full border px-3 py-1"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-strong)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <Check className="h-3.5 w-3.5" />
-              <span>Saved</span>
-            </span>
-          )}
+    <div className="animate-fade-in flex flex-1 flex-col overflow-hidden" style={{ backgroundColor: "var(--bg-app)" }}>
+      <div
+        className="flex shrink-0 items-center justify-between border-b px-8 py-4"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        <div>
+          <h1 className="text-[17px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
+            Settings
+          </h1>
+          <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+            Manage GitHub updates, appearance, Windows tray behavior, and model defaults.
+          </p>
         </div>
+        {savedNotice && (
+          <span
+            className="animate-pop-in flex items-center gap-1 rounded-full border px-3 py-1 text-xs"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <Check className="h-3.5 w-3.5" />
+            <span>Saved</span>
+          </span>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div className="mx-auto max-w-2xl space-y-5 text-xs">
 
         {/* App Updates (GitHub) */}
         <div
@@ -148,7 +154,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 App Updates
               </div>
               <div className="mt-0.5 font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
-                Installed: v{updateInfo?.currentVersion || "0.5.0"} · {draft.updateRepo}
+                Installed: v{updateInfo?.currentVersion || "0.6.0"} · {draft.updateRepo}
               </div>
             </div>
 
@@ -560,7 +566,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Windows Integration
           </div>
 
-          <label
+          <div
+            onClick={() => handleSave({ ...draft, minimizeToTray: !draft.minimizeToTray })}
             className="card-interactive flex cursor-pointer items-center justify-between rounded-xl border p-3"
             style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-subtle)" }}
           >
@@ -572,16 +579,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Keep Michi Bot and scheduled routines running quietly in the background.
               </div>
             </div>
-            <input
-              type="checkbox"
+            <Toggle
               checked={draft.minimizeToTray}
-              onChange={(e) =>
-                handleSave({ ...draft, minimizeToTray: e.target.checked })
-              }
+              onChange={(checked) => handleSave({ ...draft, minimizeToTray: checked })}
+              ariaLabel="Minimize to System Tray on Close"
             />
-          </label>
+          </div>
 
-          <label
+          <div
+            onClick={() => handleSave({ ...draft, notificationsEnabled: !draft.notificationsEnabled })}
             className="card-interactive flex cursor-pointer items-center justify-between rounded-xl border p-3"
             style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-subtle)" }}
           >
@@ -596,14 +602,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-            <input
-              type="checkbox"
+            <Toggle
               checked={draft.notificationsEnabled}
-              onChange={(e) =>
-                handleSave({ ...draft, notificationsEnabled: e.target.checked })
-              }
+              onChange={(checked) => handleSave({ ...draft, notificationsEnabled: checked })}
+              ariaLabel="Windows Notifications"
             />
-          </label>
+          </div>
 
           <div
             className="flex items-center justify-between rounded-xl border p-3"
@@ -683,8 +687,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {draft.workspacesRoot}
           </div>
           <p className="pt-1" style={{ color: "var(--text-muted)" }}>
-            Michi Bot v{updateInfo?.currentVersion || "0.5.0"} · Native Rust + WebView2 · MIT License
+            Michi Bot v{updateInfo?.currentVersion || "0.6.0"} · Native Rust + WebView2 · MIT License
           </p>
+        </div>
         </div>
       </div>
     </div>

@@ -8,9 +8,9 @@ Built with **Rust + Tauri v2 + WebView2 + React + TypeScript + Tailwind CSS**, M
 
 ## Features
 
-- **Clean Roster Workspace**: Create your own custom bots from scratch (no preset clutter), organized into pinned and collapsible sidebar sections with 8 distinct Michi portrait variants and official AI model/provider SVG logos.
+- **Precision Desktop Workspace**: Calm obsidian-graphite dark & crisp architectural light themes with a compact `244px` agent rail, `38px` frameless titlebar, custom accessible switch toggles, and 8 distinct Michi portrait variants paired with official AI model/provider SVG logos.
 - **Model Family Selector + Reasoning Effort Slider**: Groups model effort variants cleanly in the chatbar picker and controls thinking/reasoning depth (`Auto | Low | Medium | High | XHigh | Max`) via a live slider across AGY CLI, OpenAI, Anthropic, and Gemini.
-- **Built-in Right-Sidebar Preview Browser & File Viewer**: Toggle **Preview** or click any link or produced workspace file chip in chat to preview live localhost web apps (`<iframe>`), rendered HTML pages, images/SVG, PDFs, Markdown, and line-numbered source code side-by-side.
+- **Native Embedded WebView2 Preview Browser & File Viewer**: Toggle **Preview** or click any link or produced workspace file in chat to browse real websites (Google, GitHub, YouTube, docs, localhost web apps) via a native embedded Edge WebView2 instance with Back/Forward/Reload controls and persistent `browser_profile` — alongside rendered HTML, images/SVG, PDFs, Markdown, and line-numbered source code.
 - **Harness-Style Progress & Clean Final Output**: Live thinking, working notes, and tool actions stream in a human-readable progress drawer that automatically collapses once done — presenting a concise Markdown final answer with clickable generated file chips.
 - **Full Markdown for Both User & Assistant**: Rich GFM Markdown (headings, tables, task lists, code-block Copy headers, and clickable file/link pills) across user messages and bot responses.
 - **Custom `/` Slash Commands**: Built-in `/preview`, `/files`, `/goals`, `/effort`, `/clear`, `/overview`, `/plugins`, `/commands`, `/new` plus user-defined `/command` prompt templates with `{{args}}`.
@@ -33,8 +33,8 @@ Built with **Rust + Tauri v2 + WebView2 + React + TypeScript + Tailwind CSS**, M
 ## Installation (Windows)
 
 Download the latest installer from the [Releases](https://github.com/GTX555/michi-bot/releases) page:
-- **NSIS Setup**: `Michi.Bot_0.5.0_x64-setup.exe`
-- **MSI Installer**: `Michi.Bot_0.5.0_x64_en-US.msi`
+- **NSIS Setup**: `Michi.Bot_0.6.0_x64-setup.exe`
+- **MSI Installer**: `Michi.Bot_0.6.0_x64_en-US.msi`
 
 > **Note**: Requires Windows 10/11 with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
 
